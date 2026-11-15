@@ -5,6 +5,7 @@ from decimal import Decimal
 from rest_framework import permissions, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from users.permissions import CustomerAccountIsClear
 
 from .models import OrderLocation
 from vendors.models import Vendor
@@ -42,7 +43,7 @@ class BasketQuoteInput(serializers.Serializer):
 
 class BasketDeliveryQuoteView(APIView):
     # Anonymous coordinate quotes support browsing; saved addresses remain private.
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.AllowAny, CustomerAccountIsClear]
     rate_limit_scope = 'delivery_quote'
 
     def post(self, request):

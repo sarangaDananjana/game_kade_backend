@@ -1,4 +1,4 @@
-from rest_framework import generics, viewsets, status
+from rest_framework import generics, viewsets, status, serializers
 from django.contrib.gis.db import models
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
@@ -27,13 +27,16 @@ from .services.assignment import AssignmentError, assign_orders
 import pytz
 from django.utils import timezone
 from rest_framework.views import APIView
+from rest_framework.exceptions import MethodNotAllowed
 from django.db.models import Sum, F
 from users.models import CustomUser
+from users.permissions import CustomerAccountIsClear
+from .cancellation_policy import account_status, cancel_order
 
 
 class OrderLocationViewSet(viewsets.ModelViewSet):
     serializer_class = OrderLocationSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticatedOrReadOnly, CustomerAccountIsClear]
 
     def get_queryset(self):
         user = self.request.user
@@ -59,35 +62,38 @@ class CheckoutHoursMixin:
 
 class OrderViewSet(CheckoutHoursMixin, viewsets.ModelViewSet):
     serializer_class = OrderSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CustomerAccountIsClear]
 
     def get_queryset(self):
         queryset = Order.objects.filter(user=self.request.user).select_related('vendor', 'location').prefetch_related('items__product')
-        if self.action in ('update', 'partial_update'):
-            queryset = queryset.select_for_update(of=('self',))
         return queryset.order_by('-created_at')
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         order = self.get_object()
         if request.data.get('status') != 'cancelled':
-            return Response({'error': 'You can only cancel pending orders.'}, status=status.HTTP_400_BAD_REQUEST)
-        if order.status != 'pending':
-            return Response({'error': 'Only pending orders can be cancelled.'}, status=status.HTTP_400_BAD_REQUEST)
-        order.status = 'cancelled'
-        order.save(update_fields=['status'])
-        return Response(self.get_serializer(order).data)
+            return Response({'error': 'You can only cancel your order.'}, status=status.HTTP_400_BAD_REQUEST)
+        class CancellationInput(serializers.Serializer):
+            expected_status = serializers.ChoiceField(choices=['pending', 'preparing', 'out_for_delivery'], required=False)
+            accept_charge = serializers.BooleanField(default=False)
+        payload = CancellationInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        order = cancel_order(order.pk, actor=request.user, **payload.validated_data)
+        return Response({**self.get_serializer(order).data, 'account_status': account_status(request.user)})
+
+    def destroy(self, request, *args, **kwargs):
+        raise MethodNotAllowed('DELETE', detail='Orders are retained for payment and order history. Cancel an active order instead.')
 
 
 class OrderCreateView(CheckoutHoursMixin, generics.CreateAPIView):
     queryset = Order.objects.all()
     serializer_class = OrderSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CustomerAccountIsClear]
 
 
 class OrderListView(generics.ListAPIView):
     serializer_class = OrderSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CustomerAccountIsClear]
 
     def get_queryset(self):
         return Order.objects.filter(user=self.request.user).select_related('vendor', 'location').prefetch_related('items__product').order_by('-created_at')
@@ -113,9 +119,10 @@ class RiderOrderViewSet(viewsets.ModelViewSet):
         # For list action: exclude delivered/cancelled so the screen isn't cluttered
         # For update actions: include all non-cancelled orders so status transitions work
         if self.action in ['update', 'partial_update']:
-            return self.order_model.objects.filter(
-                rider=self.request.user
-            ).exclude(status='cancelled').select_for_update(of=('self',)).order_by('created_at')
+            queryset = self.order_model.objects.filter(rider=self.request.user)
+            if self.request.data.get('status') != 'cancelled':
+                queryset = queryset.exclude(status='cancelled')
+            return queryset.order_by('created_at')
         return self.order_model.objects.filter(
             rider=self.request.user
         ).exclude(status__in=['delivered', 'cancelled']).select_related('user', 'vendor', 'location').prefetch_related('items__product').order_by('created_at')
@@ -136,6 +143,18 @@ class RiderOrderViewSet(viewsets.ModelViewSet):
         
         new_status = request.data.get('status')
 
+        if new_status == 'cancelled':
+            reason = request.data.get('reason')
+            if reason not in ('no_show', 'refused_delivery'):
+                return Response({'error': 'Choose no_show or refused_delivery to record an unpaid customer cancellation.'}, status=400)
+            details = request.data.get('details', '')
+            if not isinstance(details, str) or len(details) > 1000:
+                return Response({'error': 'Details must contain no more than 1,000 characters.'}, status=400)
+            order = cancel_order(order.pk, actor=request.user, reason=reason, details=details)
+            return Response(self.get_serializer(order).data)
+
+        order = self.order_model.objects.select_for_update().get(pk=order.pk, rider=request.user)
+
         valid_rider_statuses = ['out_for_delivery', 'delivered']
 
         if new_status not in valid_rider_statuses:
@@ -145,9 +164,9 @@ class RiderOrderViewSet(viewsets.ModelViewSet):
             )
 
         # Prevent re-delivering already delivered orders
-        if order.status == 'delivered':
+        if order.status in ('delivered', 'cancelled'):
             return Response(
-                {'error': 'Order has already been delivered.'},
+                {'error': 'Order has already been delivered or cancelled.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -169,7 +188,7 @@ class DeliveryZoneViewSet(viewsets.ModelViewSet):
     queryset = DeliveryZone.objects.all()
     serializer_class = DeliveryZoneSerializer
     authentication_classes = [JWTAuthentication, SessionAuthentication]
-    permission_classes = [CanManageDeliveryZones]
+    permission_classes = [CanManageDeliveryZones, CustomerAccountIsClear]
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):

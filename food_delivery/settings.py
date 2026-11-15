@@ -183,7 +183,7 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
-    'DEFAULT_PERMISSION_CLASSES': ('rest_framework.permissions.IsAuthenticated',),
+    'DEFAULT_PERMISSION_CLASSES': ('rest_framework.permissions.IsAuthenticated', 'users.permissions.CustomerAccountIsClear'),
     'DEFAULT_THROTTLE_CLASSES': ('core.throttling.APIRateLimitThrottle',),
     'EXCEPTION_HANDLER': 'core.throttling.api_exception_handler',
     'NUM_PROXIES': 0,

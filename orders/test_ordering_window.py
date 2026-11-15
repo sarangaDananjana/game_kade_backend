@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 
 from .models import Order, OrderItem, OrderingWindow
 from .ordering_window import current_ordering_window
+from .cancellation_policy import POLICY_VERSION
 from .test_delivery_pricing import PricingFixtures
 
 
@@ -25,6 +26,7 @@ class OrderingWindowTests(PricingFixtures):
             pk=1, defaults={'enabled': True, 'opens_at': time(12), 'closes_at': time(17)},
         )
         self.payload = {
+            'policy_version': POLICY_VERSION, 'policy_language': 'si',
             'vendor': self.vendor.pk, 'location': self.far_location.pk,
             'items': [{'product': self.product.pk, 'quantity': 1}],
         }

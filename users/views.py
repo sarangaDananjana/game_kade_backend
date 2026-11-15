@@ -138,12 +138,14 @@ class VerifyOTPView(APIView):
             latest_otp.save(update_fields=['is_used'])
             refresh = RefreshToken.for_user(user)
 
+        from orders.cancellation_policy import account_status
         return Response({
             'message': 'Login successful.',
             'access': str(refresh.access_token),
             'refresh': str(refresh),
             'role': user.role,
-            'name': user.name
+            'name': user.name,
+            'account_status': account_status(user),
         }, status=status.HTTP_200_OK)
 
 
@@ -155,9 +157,15 @@ class DeleteAccountView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request):
-        user = request.user
+        from orders.cancellation_policy import ensure_account_clear
+        with transaction.atomic():
+            user = CustomUser.objects.select_for_update().get(pk=request.user.pk)
+            ensure_account_clear(user)
+            # Preserve financial records even after payment has been confirmed.
+            if user.outstanding_payments.exists():
+                return Response({'detail': 'Please call 0721992125 for help closing an account with payment records.', 'code': 'payment_history_retained'}, status=409)
+            user.delete()
         # Deleting the user will cascade and permanently delete their OTPs, Orders, and OrderLocations
-        user.delete()
         return Response({
             'message': 'Your account and all associated data have been permanently deleted.'
         }, status=status.HTTP_200_OK)
@@ -191,14 +199,18 @@ class ProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        from orders.cancellation_policy import account_status
         user = request.user
         return Response({
             'name': user.name or "",
             'phone': user.phone_number,
-            'role': user.role
+            'role': user.role,
+            'account_status': account_status(user),
         }, status=status.HTTP_200_OK)
 
     def put(self, request):
+        from orders.cancellation_policy import ensure_account_clear
+        ensure_account_clear(request.user)
         user = request.user
         payload = ProfileInput(data=request.data)
         payload.is_valid(raise_exception=True)

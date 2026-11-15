@@ -91,14 +91,15 @@ class DeliveryAreaApiTests(PricingFixtures):
         self.assertEqual(quote.status_code, 200, quote.data)
         with patch('orders.views.timezone.now', return_value=ORDER_TIME):
             response = self.client.post('/api/orders/create/', {'vendor': self.vendor.pk, 'location': self.location.pk,
-                'items': [{'product': self.product.pk, 'quantity': 1}], 'expected_total_amount': quote.data['total_amount']}, format='json')
+                'items': [{'product': self.product.pk, 'quantity': 1}], 'expected_total_amount': quote.data['total_amount'],
+                'policy_version': '2026-11-15', 'policy_language': 'si'}, format='json')
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data['total_amount'], quote.data['total_amount'])
 
     def test_outside_checkout_is_rejected_and_creates_no_order(self):
         with patch('orders.views.timezone.now', return_value=ORDER_TIME):
             response = self.client.post('/api/orders/create/', {'vendor': self.vendor.pk, 'location': self.outside.pk,
-                'items': [{'product': self.product.pk, 'quantity': 1}]}, format='json')
+                'items': [{'product': self.product.pk, 'quantity': 1}], 'policy_version': '2026-11-15', 'policy_language': 'si'}, format='json')
         self.assertEqual(response.status_code, 400, response.data)
         self.assertEqual(response.data['location'], OUTSIDE_DELIVERY_MESSAGE)
         self.assertEqual(Order.objects.count(), 0)

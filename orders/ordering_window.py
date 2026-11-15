@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import OrderingWindow
+from users.permissions import CustomerAccountIsClear
 
 
 ORDERING_TIME_ZONE = ZoneInfo('Asia/Colombo')
@@ -60,7 +61,7 @@ def ensure_ordering_open():
 
 
 class OrderingWindowView(APIView):
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.AllowAny, CustomerAccountIsClear]
 
     def get(self, request):
         return Response(current_ordering_window(), headers={'Cache-Control': 'no-store'})

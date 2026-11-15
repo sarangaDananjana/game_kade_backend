@@ -159,6 +159,7 @@ class HandoverApiTests(OrderFixtures):
         self.client.force_authenticate(user=self.customer)
         with patch('orders.views.timezone.now', return_value=ORDER_TIME), patch('orders.services.pricing.calculate_delivery_fee', return_value=30):
             response = self.client.post('/api/orders/create/', {
+                'policy_version': '2026-11-15', 'policy_language': 'si',
                 'vendor': self.vendor.pk, 'location': self.location.pk,
                 'delivery_code': '0000000000', 'delivery_pin': '0000',
                 'items': [{'product': self.product.pk, 'quantity': 1}],
@@ -171,6 +172,7 @@ class HandoverApiTests(OrderFixtures):
     def test_failed_items_do_not_leave_an_orphan_order(self):
         from .serializers import OrderSerializer
         serializer = OrderSerializer(data={
+            'policy_version': '2026-11-15', 'policy_language': 'si',
             'vendor': self.vendor.pk, 'location': self.location.pk,
             'items': [{'product': self.product.pk, 'quantity': 1}],
         }, context={'request': SimpleNamespace(user=self.customer)})

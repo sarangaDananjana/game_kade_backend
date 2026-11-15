@@ -5,13 +5,14 @@ from rest_framework.exceptions import ValidationError
 from .models import Product, Featured
 from .serializers import ProductSerializer, FeaturedSerializer
 from vendors.permissions import CanManageProducts, is_platform_admin
+from users.permissions import CustomerAccountIsClear
 
 # Serializer formats the model data into JSON
 
 
 class ProductViewSet(viewsets.ModelViewSet):
     serializer_class = ProductSerializer
-    permission_classes = [CanManageProducts]
+    permission_classes = [CanManageProducts, CustomerAccountIsClear]
 
     def get_queryset(self):
         """
@@ -46,7 +47,7 @@ class ProductViewSet(viewsets.ModelViewSet):
 
 class FeaturedViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = FeaturedSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticatedOrReadOnly, CustomerAccountIsClear]
 
     def get_queryset(self):
         # Only fetch features where is_active is True

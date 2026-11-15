@@ -6,6 +6,7 @@ from rest_framework.exceptions import ValidationError
 from orders.models import OrderLocation
 from .models import Vendor
 from .serializers import VendorSerializer
+from users.permissions import CustomerAccountIsClear
 
 
 class VendorLocationContextMixin:
@@ -29,13 +30,13 @@ class VendorLocationContextMixin:
 class VendorListView(VendorLocationContextMixin, generics.ListAPIView):
     queryset = Vendor.objects.filter(is_active=True).prefetch_related('products')
     serializer_class = VendorSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.AllowAny, CustomerAccountIsClear]
 
 
 class VendorDetailView(VendorLocationContextMixin, generics.RetrieveAPIView):
     queryset = Vendor.objects.filter(is_active=True).prefetch_related('products')
     serializer_class = VendorSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.AllowAny, CustomerAccountIsClear]
 
 
 def multivendor_web_view(request):

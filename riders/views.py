@@ -185,9 +185,10 @@ class DeliveryFailView(RiderAPIView):
     def post(self, request, pk, order_id):
         class Input(serializers.Serializer):
             reason = serializers.CharField(max_length=1000, allow_blank=False)
+            customer_reason = serializers.ChoiceField(choices=['no_show', 'refused_delivery'], required=False)
         data = Input(data=request.data)
         data.is_valid(raise_exception=True)
-        session = fail_delivery(request.user, pk, order_id, data.validated_data['reason'])
+        session = fail_delivery(request.user, pk, order_id, **data.validated_data)
         return Response(SessionSerializer(session, context={'request': request}).data)
 
 

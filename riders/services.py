@@ -247,7 +247,9 @@ def start_session(rider, session_id):
     now = timezone.now()
     session.status, session.started_at, session.pickup_confirmed_at = Session.Status.IN_PROGRESS, now, now
     ids = session.session_orders.filter(status='queued').values_list('order_reference', flat=True)
-    Order.objects.filter(pk__in=ids).exclude(status__in=['delivered', 'cancelled']).update(status='out_for_delivery', rider=rider)
+    orders = Order.objects.filter(pk__in=ids).exclude(status__in=['delivered', 'cancelled'])
+    orders.filter(dispatched_at__isnull=True).update(dispatched_at=now)
+    orders.update(status='out_for_delivery', rider=rider)
     session.save()
     return session
 
@@ -280,10 +282,20 @@ def verify_delivery(rider, session_id, order_id, code, *, distance_km=None):
 
 
 @transaction.atomic
-def fail_delivery(rider, session_id, order_id, reason):
+def fail_delivery(rider, session_id, order_id, reason, *, customer_reason=None):
     session = _own_session(rider, session_id)
     if session.status != Session.Status.IN_PROGRESS:
         raise RiderActionError('Start the session before recording a failed delivery.', 'session_not_started')
+    if customer_reason is not None:
+        from orders.cancellation_policy import cancel_order
+        if customer_reason not in ('no_show', 'refused_delivery'):
+            raise RiderActionError('Choose no_show or refused_delivery.', 'invalid_customer_reason', 400)
+        order = Order.objects.filter(pk=order_id, rider=rider).first()
+        if order is None or not session.session_orders.filter(order_id=order_id, status='queued').exists():
+            raise RiderActionError('This order has already been resolved or reassigned.', 'order_already_resolved')
+        cancel_order(order.pk, actor=rider, reason=customer_reason, details=reason)
+        session.refresh_from_db()
+        return session
     link = SessionOrder.objects.select_for_update().filter(session=session, order_reference=order_id, status='queued').first()
     if not link:
         raise RiderActionError('This order has already been resolved.', 'order_already_resolved')

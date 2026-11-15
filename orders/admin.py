@@ -1,8 +1,13 @@
 from django.contrib.gis import admin
+from django import forms
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.urls import path
 from django.core.serializers import serialize
 from django.template.response import TemplateResponse
-from .models import OrderLocation, Order, OrderItem, DeliveryZone, DeliveryDistanceTier, OrderingWindow
+from .models import OrderLocation, Order, OrderItem, DeliveryZone, DeliveryDistanceTier, OrderingWindow, OrderPaymentDue
+from .cancellation_policy import CancellationPolicyError, cancel_order, can_settle_payments, settle_payment
 
 
 @admin.register(OrderingWindow)
@@ -34,15 +39,109 @@ class OrderItemInline(admin.TabularInline):
     readonly_fields = ('price_at_purchase',)
 
 
+class OrderAdminForm(forms.ModelForm):
+    class Meta:
+        model = Order
+        fields = '__all__'
+
+    def clean(self):
+        data = super().clean()
+        if not self.instance.pk:
+            return data
+        previous = Order.objects.get(pk=self.instance.pk)
+        new_status = data.get('status', previous.status)
+        if previous.status in ('delivered', 'cancelled') and new_status != previous.status:
+            raise ValidationError('Delivered and cancelled orders cannot be reopened.')
+        if previous.status != 'cancelled' and new_status == 'cancelled':
+            reason = data.get('cancellation_reason')
+            if not reason:
+                raise ValidationError({'cancellation_reason': 'Choose who cancelled or why delivery failed.'})
+            if previous.status == 'pending' and reason in ('no_show', 'refused_delivery'):
+                raise ValidationError({'cancellation_reason': 'Pending orders can be cancelled freely. Choose customer or operational cancellation.'})
+        if previous.status == 'cancelled' and data.get('cancellation_reason') != previous.cancellation_reason:
+            raise ValidationError({'cancellation_reason': 'Use the no-show action to record a verified historical no-show. Recorded cancellations cannot be rewritten.'})
+        return data
+
+
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
+    form = OrderAdminForm
     list_display = ('id', 'vendor', 'user', 'rider', 'status', 'total_amount', 'delivery_fee', 'created_at')
     list_filter = ('vendor', 'status', 'created_at')
     search_fields = ('user__phone_number', 'user__name', 'vendor__shop_name', 'delivery_code')
-    readonly_fields = ('delivery_code', 'created_at')
+    readonly_fields = ('delivery_code', 'created_at', 'dispatched_at', 'cancelled_at', 'policy_version', 'policy_language', 'policy_accepted_at')
     inlines = [OrderItemInline]
-    # Quickly change order status from the list view
-    list_editable = ('status',)
+    actions = ['cancel_by_customer', 'mark_customer_no_show', 'mark_refused_delivery', 'cancel_operational']
+
+    def get_readonly_fields(self, request, obj=None):
+        return self.readonly_fields + (('user', 'vendor', 'total_amount', 'delivery_fee') if obj else ())
+
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        if change:
+            previous = Order.objects.get(pk=obj.pk)
+            if obj.status == 'cancelled' and previous.status != 'cancelled':
+                reason = obj.cancellation_reason
+                cancelled = cancel_order(obj.pk, actor=request.user, reason=reason)
+                obj.status, obj.cancellation_reason, obj.cancelled_at = cancelled.status, cancelled.cancellation_reason, cancelled.cancelled_at
+                obj.dispatched_at = cancelled.dispatched_at
+                super().save_model(request, obj, form, change)
+                return
+        super().save_model(request, obj, form, change)
+
+    def _cancel_orders(self, request, queryset, reason):
+        recorded = 0
+        for order in queryset.order_by('pk'):
+            try:
+                cancel_order(order.pk, actor=request.user, reason=reason)
+                recorded += 1
+            except CancellationPolicyError as error:
+                self.message_user(request, f'Order {order.pk}: {error.detail["detail"]}', messages.ERROR)
+        if recorded:
+            self.message_user(request, f'{recorded} cancellation(s) recorded. Chargeable orders appear in Customer outstanding payments.', messages.SUCCESS)
+
+    @admin.action(description='Record customer cancellation (Pending free; Preparing onward full amount)')
+    def cancel_by_customer(self, request, queryset):
+        self._cancel_orders(request, queryset, 'customer_cancelled')
+
+    @admin.action(description='Record unpaid customer no-show / unanswered calls')
+    def mark_customer_no_show(self, request, queryset):
+        self._cancel_orders(request, queryset, 'no_show')
+
+    @admin.action(description='Record unpaid refused meal')
+    def mark_refused_delivery(self, request, queryset):
+        self._cancel_orders(request, queryset, 'refused_delivery')
+
+    @admin.action(description='Cancel for kitchen / delivery reasons (no customer charge)')
+    def cancel_operational(self, request, queryset):
+        self._cancel_orders(request, queryset, 'operational')
+
+
+@admin.register(OrderPaymentDue)
+class OrderPaymentDueAdmin(admin.ModelAdmin):
+    list_display = ('order', 'user', 'amount', 'reason', 'created_at', 'settled_at', 'settled_by')
+    list_filter = ('settled_at', 'reason', 'created_at')
+    search_fields = ('user__phone_number', 'user__name', 'order__delivery_code', 'settlement_note')
+    readonly_fields = ('order', 'user', 'amount', 'reason', 'details', 'created_at', 'recorded_by', 'settled_at', 'settled_by', 'settlement_note')
+    actions = ['confirm_full_payment']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_settle_permission(self, request):
+        return can_settle_payments(request.user)
+
+    @admin.action(description='Confirm full payment received for selected orders', permissions=['settle'])
+    def confirm_full_payment(self, request, queryset):
+        count = 0
+        for payment in queryset.filter(settled_at__isnull=True).order_by('pk'):
+            settle_payment(payment.pk, actor=request.user, amount=payment.amount,
+                           note='Full payment received and confirmed by staff in Django admin.')
+            count += 1
+        self.message_user(request, f'{count} full payment(s) confirmed. Accounts with no remaining balance can use the app again.', messages.SUCCESS)
 
 
 @admin.register(DeliveryZone)

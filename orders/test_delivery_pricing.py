@@ -212,6 +212,8 @@ class BasketQuoteApiTests(PricingFixtures):
         self.client.force_authenticate(user=self.customer)
         data = {'vendor': self.vendor.pk, 'location': self.far_location.pk,
                 'items': [{'product': self.product.pk, 'quantity': 2}], 'expected_total_amount': '640.00'}
+        from .cancellation_policy import POLICY_VERSION
+        data.update(policy_version=POLICY_VERSION, policy_language='si')
         with patch('orders.views.timezone.now', return_value=ORDER_TIME):
             response = self.client.post('/api/orders/create/', data, format='json')
         self.assertEqual(response.status_code, 201, response.data)
@@ -224,6 +226,8 @@ class BasketQuoteApiTests(PricingFixtures):
         self.product.save(update_fields=['price'])
         data = {'vendor': self.vendor.pk, 'location': self.far_location.pk,
                 'items': [{'product': self.product.pk, 'quantity': 1}], 'expected_total_amount': '340.00'}
+        from .cancellation_policy import POLICY_VERSION
+        data.update(policy_version=POLICY_VERSION, policy_language='si')
         with patch('orders.views.timezone.now', return_value=ORDER_TIME):
             response = self.client.post('/api/orders/create/', data, format='json')
         self.assertEqual(response.status_code, 400)

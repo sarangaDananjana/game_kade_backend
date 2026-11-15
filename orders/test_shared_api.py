@@ -9,6 +9,7 @@ from vendors.models import Vendor
 from .models import Order, OrderLocation
 from .test_delivery_pricing import PricingFixtures
 from .test_fixtures import ORDER_TIME
+from .cancellation_policy import POLICY_VERSION
 
 
 class SharedApiTests(PricingFixtures):
@@ -44,6 +45,7 @@ class SharedApiTests(PricingFixtures):
         self.client.force_authenticate(self.customer)
         payload = {'vendor': self.vendor.pk, 'location': self.far_location.pk,
                    'items': [{'product': self.product.pk, 'quantity': 2}], 'expected_total_amount': '640.00'}
+        payload.update(policy_version=POLICY_VERSION, policy_language='si')
         with patch('orders.views.timezone.now', return_value=ORDER_TIME):
             created = self.client.post('/api/orders/create/', payload, format='json')
         self.assertEqual(created.status_code, 201, created.data)

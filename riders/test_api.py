@@ -246,3 +246,31 @@ class RiderApiTests(OrderFixtures):
         session = Session.objects.get(pk=result.data['id'])
         self.assertIsNone(session.assigned_rider_id)
         self.assertEqual(session.job_offers.get(status='pending').rider_id, self.other_rider.pk)
+
+    def test_customer_no_show_finishes_the_attempt_and_records_the_full_payment_due(self):
+        from orders.models import OrderPaymentDue
+        session = self.accept()
+        self.client.post(f'/api/riders/sessions/{session.pk}/pickup/', {}, format='json')
+        response = self.client.post(f'/api/riders/sessions/{session.pk}/orders/{self.order.pk}/failed/', {
+            'reason': 'Customer did not answer at the entrance', 'customer_reason': 'no_show',
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        session.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual(session.status, 'completed')
+        self.assertEqual(session.session_orders.get().status, 'failed')
+        self.assertEqual(self.order.status, 'cancelled')
+        self.assertEqual(OrderPaymentDue.objects.get(order=self.order).amount, Decimal('350.00'))
+        self.assertFalse(self.rider.rider_info.cancellations.exists())
+
+    def test_customer_cancellation_removes_the_meal_from_an_accepted_run_without_penalizing_rider(self):
+        from orders.models import OrderPaymentDue
+        session = self.accept()
+        self.client.force_authenticate(self.customer)
+        response = self.client.patch(f'/api/orders/{self.order.pk}/', {'status': 'cancelled', 'expected_status': 'preparing', 'accept_charge': True}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        session.refresh_from_db()
+        self.assertEqual(session.status, 'cancelled')
+        self.assertEqual(session.session_orders.get().status, 'removed')
+        self.assertTrue(OrderPaymentDue.objects.filter(order=self.order).exists())
+        self.assertFalse(self.rider.rider_info.cancellations.exists())

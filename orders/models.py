@@ -115,6 +115,12 @@ class OrderLocation(SpatialLocationMixin, models.Model):
 
 
 class Order(models.Model):
+    CANCELLATION_CHOICES = (
+        ('customer_cancelled', 'Customer cancellation'),
+        ('no_show', 'Customer did not answer / no-show'),
+        ('refused_delivery', 'Customer refused the meal'),
+        ('operational', 'Kitchen / delivery cancellation (no customer charge)'),
+    )
     STATUS_CHOICES = (
         ('pending', 'Pending'),
         ('preparing', 'Preparing'),
@@ -135,6 +141,15 @@ class Order(models.Model):
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     delivery_code = models.CharField(max_length=10, editable=False, unique=True)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+    dispatched_at = models.DateTimeField(null=True, blank=True, editable=False)
+    cancellation_reason = models.CharField(max_length=32, choices=CANCELLATION_CHOICES, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
+    policy_version = models.CharField(max_length=16, blank=True, editable=False)
+    policy_language = models.CharField(
+        max_length=2, blank=True, choices=[('si', 'Sinhala'), ('en', 'English'), ('ta', 'Tamil')],
+        editable=False,
+    )
+    policy_accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [models.CheckConstraint(
@@ -147,6 +162,10 @@ class Order(models.Model):
         return self.delivery_code[-4:]
 
     def save(self, *args, **kwargs):
+        if self.status == 'out_for_delivery' and self.dispatched_at is None:
+            self.dispatched_at = timezone.now()
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = set(kwargs['update_fields']) | {'dispatched_at'}
         if not self._state.adding or self.delivery_code:
             return super().save(*args, **kwargs)
         using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
@@ -163,6 +182,41 @@ class Order(models.Model):
 
     def __str__(self):
         return f'Order {self.id} - {self.vendor.shop_name} - {self.status}'
+
+
+class OrderPaymentDue(models.Model):
+    """A frozen full-order charge, cleared only when staff confirms payment."""
+
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name='payment_due')
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='outstanding_payments',
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    reason = models.CharField(max_length=32, choices=Order.CANCELLATION_CHOICES)
+    details = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='recorded_customer_charges', editable=False,
+    )
+    settled_at = models.DateTimeField(null=True, blank=True, editable=False)
+    settled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='confirmed_customer_payments', editable=False,
+    )
+    settlement_note = models.TextField(blank=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Customer outstanding payment'
+        verbose_name_plural = 'Customer outstanding payments'
+        permissions = [('settle_orderpaymentdue', 'Can confirm customer outstanding payments')]
+        constraints = [models.CheckConstraint(
+            condition=models.Q(amount__gt=0), name='customer_payment_due_positive',
+        )]
+        indexes = [models.Index(fields=['user', 'settled_at'], name='customer_unpaid_balance_idx')]
+
+    def __str__(self):
+        return f'Order {self.order_id} · Rs {self.amount} · {"Paid" if self.settled_at else "Outstanding"}'
 
 
 class OrderItem(models.Model):

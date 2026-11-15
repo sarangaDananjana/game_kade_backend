@@ -10,6 +10,8 @@ from math import isfinite
 from django.contrib.gis.geos import Polygon, GEOSException
 from django.utils.functional import cached_property
 from orders.service_area import DeliveryAreaError, check_delivery_area, primary_delivery_zone
+from .cancellation_policy import POLICY_VERSION, POLICY_LANGUAGES, CancellationPolicyError, ensure_account_clear
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -108,6 +110,8 @@ class OrderLocationSerializer(serializers.ModelSerializer):
         return attrs
 
 class OrderSerializer(serializers.ModelSerializer):
+    policy_version = serializers.ChoiceField(choices=[POLICY_VERSION], required=False)
+    policy_language = serializers.ChoiceField(choices=POLICY_LANGUAGES, required=False)
     items = OrderItemSerializer(many=True)
     location = serializers.PrimaryKeyRelatedField(queryset=OrderLocation.objects.all(), required=False, allow_null=True)
     location_name = serializers.CharField(source='location.name', read_only=True, allow_null=True)
@@ -119,8 +123,15 @@ class OrderSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Order
-        fields = ['id', 'vendor', 'shop_name', 'location', 'location_name', 'status', 'subtotal', 'total_amount', 'delivery_fee', 'delivery_code', 'delivery_pin', 'qr_payload', 'expected_total_amount', 'created_at', 'items']
-        read_only_fields = ['status', 'delivery_code', 'created_at', 'total_amount', 'delivery_fee', 'subtotal']
+        fields = ['id', 'vendor', 'shop_name', 'location', 'location_name', 'status', 'subtotal', 'total_amount', 'delivery_fee', 'delivery_code', 'delivery_pin', 'qr_payload', 'expected_total_amount', 'created_at', 'items', 'policy_version', 'policy_language', 'policy_accepted_at', 'cancellation_reason', 'cancelled_at']
+        read_only_fields = ['status', 'delivery_code', 'created_at', 'total_amount', 'delivery_fee', 'subtotal', 'policy_accepted_at', 'cancellation_reason', 'cancelled_at']
+
+    def validate(self, attrs):
+        if self.instance is None and (attrs.get('policy_version') != POLICY_VERSION or attrs.get('policy_language') not in POLICY_LANGUAGES):
+            error = CancellationPolicyError('Read and agree to the cancellation policy before placing this order.', 'policy_acceptance_required')
+            error.detail['policy_version'] = POLICY_VERSION
+            raise error
+        return attrs
 
     def get_subtotal(self, obj):
         return sum(item.price_at_purchase * item.quantity for item in obj.items.all())
@@ -140,6 +151,11 @@ class OrderSerializer(serializers.ModelSerializer):
         items_data = validated_data.pop('items')
         expected_total = validated_data.pop('expected_total_amount', None)
         user = validated_data.pop('user', self.context['request'].user)
+        # Every checkout shares this lock with charge creation and settlement.
+        # A concurrent cancellation cannot slip between the check and insert.
+        user = User.objects.select_for_update().get(pk=user.pk)
+        ensure_account_clear(user)
+        validated_data['policy_accepted_at'] = timezone.now()
 
         vendor = validated_data['vendor']
         if not vendor.is_active:

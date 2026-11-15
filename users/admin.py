@@ -1,6 +1,8 @@
 from django.contrib import admin
 from django.conf import settings
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Subquery, Sum, Q, DecimalField
+from django.db.models.functions import Coalesce
+from decimal import Decimal
 from django.utils import timezone
 from .models import CustomUser, OTP, AppVersion
 
@@ -9,11 +11,26 @@ from .models import CustomUser, OTP, AppVersion
 class CustomUserAdmin(admin.ModelAdmin):
     # Added 'role' to list_display so you can see it at a glance
     list_display = ('phone_number', 'name', 'role',
-                    'is_active', 'is_staff', 'date_joined')
+                    'ordering_blocked', 'outstanding_balance', 'is_active', 'is_staff', 'date_joined')
     # Added 'role' to list_filter so you can easily view only "riders"
     list_filter = ('role', 'is_active', 'is_staff', 'date_joined')
     search_fields = ('phone_number', 'name')
     ordering = ('-date_joined',)
+    readonly_fields = ('ordering_blocked', 'outstanding_balance')
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(payment_balance=Coalesce(
+            Sum('outstanding_payments__amount', filter=Q(outstanding_payments__settled_at__isnull=True)),
+            Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2),
+        ))
+
+    @admin.display(boolean=True, description='Ordering blocked')
+    def ordering_blocked(self, obj):
+        return obj.payment_balance > 0
+
+    @admin.display(description='Outstanding balance (Rs)', ordering='payment_balance')
+    def outstanding_balance(self, obj):
+        return obj.payment_balance
 
 
 @admin.register(OTP)

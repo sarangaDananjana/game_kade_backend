@@ -6,8 +6,10 @@ from .views import (
 )
 from .delivery_quotes import BasketDeliveryQuoteView
 from .ordering_window import OrderingWindowView
+from .payment_views import PaymentSettlementView
 
 urlpatterns = [
+    path('outstanding-payments/<int:pk>/settle/', PaymentSettlementView.as_view(), name='customer-payment-settle'),
     path('ordering-window/', OrderingWindowView.as_view(), name='ordering-window'),
     path('create/', OrderViewSet.as_view({'post': 'create'}), name='order-create'),
     path('delivery-quote/', BasketDeliveryQuoteView.as_view(), name='basket-delivery-quote'),
