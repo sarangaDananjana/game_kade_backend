@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import SendOTPView, VerifyOTPView, DeleteAccountView, AppVersionView, ProfileView, RateLimitedTokenRefreshView
+from .views import SendOTPView, VerifyOTPView, DeleteAccountView, AppVersionView, LegacyAppVersionView, ProfileView, RateLimitedTokenRefreshView
 from orders.payment_views import AccountStatusView
 
 urlpatterns = [
@@ -9,5 +9,6 @@ urlpatterns = [
     path('token/refresh/', RateLimitedTokenRefreshView.as_view(), name='token_refresh'),
     path('delete-account/', DeleteAccountView.as_view(), name='delete-account-api'),
     path('app-version/', AppVersionView.as_view(), name='app-version'),
+    path('legacy-app-version/', LegacyAppVersionView.as_view(), name='legacy-app-version'),
     path('profile/', ProfileView.as_view(), name='profile'),
 ]

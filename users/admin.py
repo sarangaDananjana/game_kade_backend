@@ -4,7 +4,7 @@ from django.db.models import OuterRef, Subquery, Sum, Q, DecimalField
 from django.db.models.functions import Coalesce
 from decimal import Decimal
 from django.utils import timezone
-from .models import CustomUser, OTP, AppVersion
+from .models import CustomUser, OTP, AppVersion, LegacyAppVersion
 
 
 @admin.register(CustomUser)
@@ -66,3 +66,9 @@ class AppVersionAdmin(admin.ModelAdmin):
     list_display = ('version_code', 'link', 'created_at')
     search_fields = ('version_code',)
     ordering = ('-created_at',)
+
+
+@admin.register(LegacyAppVersion)
+class LegacyAppVersionAdmin(admin.ModelAdmin):
+    list_display = ('version_code', 'link', 'created_at')
+    ordering = ('version_code',)

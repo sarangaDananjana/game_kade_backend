@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.permissions import IsAuthenticated, AllowAny
-from .models import CustomUser, OTP, AppVersion
+from .models import CustomUser, OTP, AppVersion, LegacyAppVersion
 from .utils import generate_otp_code, send_otp_sms, find_user_by_mobile, should_bypass_otp_sms, SmsDeliveryUncertain
 from .serializers import SendOTPInput, VerifyOTPInput, ProfileInput
 from django.conf import settings
@@ -15,6 +15,8 @@ from django.utils import timezone
 from core.timeutils import sri_lanka_isoformat
 from rest_framework_simplejwt.views import TokenRefreshView
 from core.throttling import enforce_limits
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 
 
 class SendOTPView(APIView):
@@ -194,6 +196,26 @@ class AppVersionView(APIView):
                 'link': latest_version.link
             }, status=status.HTTP_200_OK)
         return Response({'error': 'No version information found.'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class LegacyAppVersionView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        validate_link = URLValidator(schemes=('http', 'https'))
+        versions = LegacyAppVersion.objects.filter(version_code__in=(0, 1)).order_by('version_code')
+        for version in versions:
+            link = version.link.strip()
+            try:
+                validate_link(link)
+            except ValidationError:
+                continue
+            return Response(
+                {'version_code': version.version_code, 'link': link},
+                headers={'Cache-Control': 'no-store'},
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT, headers={'Cache-Control': 'no-store'})
 
 class ProfileView(APIView):
     permission_classes = [IsAuthenticated]

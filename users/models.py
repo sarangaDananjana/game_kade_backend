@@ -2,6 +2,7 @@ from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin, BaseUserManager
 from django.utils import timezone
 from django.conf import settings
+from django.core.validators import URLValidator
 
 
 class CustomUserManager(BaseUserManager):
@@ -88,3 +89,33 @@ class AppVersion(models.Model):
 
     def __str__(self):
         return f"Version: {self.version_code}"
+
+
+class LegacyAppVersion(models.Model):
+    VERSION_CHOICES = (
+        (0, '0 — Decommissioned: block access'),
+        (1, '1 — Retiring soon: allow users to continue'),
+    )
+
+    version_code = models.PositiveSmallIntegerField(
+        choices=VERSION_CHOICES,
+        unique=True,
+        help_text='0 takes precedence over 1 when both records exist.',
+    )
+    link = models.URLField(
+        validators=[URLValidator(schemes=('http', 'https'))],
+        help_text='Download link for the new MealDrop app, not the legacy app.',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('version_code',)
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(version_code__in=(0, 1)),
+                name='legacy_app_version_code_0_or_1',
+            ),
+        ]
+
+    def __str__(self):
+        return self.get_version_code_display()
