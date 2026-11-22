@@ -12,12 +12,16 @@ from .cancellation_policy import CancellationPolicyError, cancel_order, can_sett
 
 @admin.register(OrderingWindow)
 class OrderingWindowAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'enabled', 'opens_at', 'closes_at')
-    fields = ('enabled', 'opens_at', 'closes_at')
+    list_display = ('__str__', 'enabled', 'opens_at', 'closes_at', 'delivery_starts_at', 'delivery_ends_at')
+    fields = ('meal', 'enabled', 'opens_at', 'closes_at', 'delivery_starts_at', 'delivery_ends_at')
+    list_editable = ('enabled', 'opens_at', 'closes_at', 'delivery_starts_at', 'delivery_ends_at')
     save_as = False
 
     def has_add_permission(self, request):
-        return super().has_add_permission(request) and not OrderingWindow.objects.exists()
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return ('meal',) if obj else ()
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -36,7 +40,13 @@ class OrderLocationAdmin(admin.ModelAdmin):
 class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 0
-    readonly_fields = ('price_at_purchase',)
+    readonly_fields = ('product', 'quantity', 'price_at_purchase')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class OrderAdminForm(forms.ModelForm):
@@ -66,12 +76,16 @@ class OrderAdminForm(forms.ModelForm):
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
     form = OrderAdminForm
-    list_display = ('id', 'vendor', 'user', 'rider', 'status', 'total_amount', 'delivery_fee', 'created_at')
-    list_filter = ('vendor', 'status', 'created_at')
+    list_display = ('id', 'vendor', 'user', 'meal', 'service_date', 'rider', 'status', 'total_amount', 'delivery_fee', 'created_at')
+    list_filter = ('vendor', 'meal', 'status', 'service_date', 'created_at')
     search_fields = ('user__phone_number', 'user__name', 'vendor__shop_name', 'delivery_code')
-    readonly_fields = ('delivery_code', 'created_at', 'dispatched_at', 'cancelled_at', 'policy_version', 'policy_language', 'policy_accepted_at')
+    readonly_fields = ('meal', 'service_date', 'stock_reserved', 'delivery_window_start', 'delivery_window_end', 'delivery_code', 'created_at', 'dispatched_at', 'cancelled_at', 'policy_version', 'policy_language', 'policy_accepted_at')
     inlines = [OrderItemInline]
     actions = ['cancel_by_customer', 'mark_customer_no_show', 'mark_refused_delivery', 'cancel_operational']
+
+    def has_add_permission(self, request):
+        # New orders use checkout, which reserves stock and snapshots current prices.
+        return False
 
     def get_readonly_fields(self, request, obj=None):
         return self.readonly_fields + (('user', 'vendor', 'total_amount', 'delivery_fee') if obj else ())
@@ -85,6 +99,7 @@ class OrderAdmin(admin.ModelAdmin):
                 cancelled = cancel_order(obj.pk, actor=request.user, reason=reason)
                 obj.status, obj.cancellation_reason, obj.cancelled_at = cancelled.status, cancelled.cancellation_reason, cancelled.cancelled_at
                 obj.dispatched_at = cancelled.dispatched_at
+                obj.stock_reserved = cancelled.stock_reserved
                 super().save_model(request, obj, form, change)
                 return
         super().save_model(request, obj, form, change)

@@ -56,7 +56,6 @@ class CheckoutHoursMixin:
         return 'checkout' if self.request.method == 'POST' else None
 
     def perform_create(self, serializer):
-        ensure_ordering_open()
         serializer.save(user=self.request.user)
 
 

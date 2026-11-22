@@ -127,7 +127,7 @@ def minimum_spend_for_lower_total(quote, tiers):
     return money_text(max(Decimal('0.00'), threshold_subtotal - Decimal(quote['subtotal'])))
 
 
-def next_delivery_saving(quote, products, quantities, tiers):
+def next_delivery_saving(quote, products, quantities, tiers, *, counts=None, pricing_at=None):
     """Use actual menu additions; distinguish total savings from a lower average."""
     distance = quote['grid_distance']
     if distance is None or quote['minimum_reached']:
@@ -137,11 +137,13 @@ def next_delivery_saving(quote, products, quantities, tiers):
     current_average = Decimal(quote['fee_per_parcel'])
     subtotal = Decimal(quote['subtotal'])
     candidates = []
-    for product in sorted(products, key=lambda item: (item.price, item.pk)):
-        if not product.is_available or product.stock_quantity <= quantities.get(product.pk, 0) or product.price <= 0:
+    from products.inventory import remaining_stock
+    for product in sorted(products, key=lambda item: (item.selling_price(pricing_at), item.pk)):
+        price = product.selling_price(pricing_at)
+        if not product.is_available or remaining_stock(product, counts or {}) <= quantities.get(product.pk, 0) or price <= 0:
             continue
         try:
-            after = stepped_delivery_quote(distance, subtotal + product.price, count + 1, tiers)
+            after = stepped_delivery_quote(distance, subtotal + price, count + 1, tiers)
         except DeliveryPricingError:
             continue
         total_saving = money(current_fee - Decimal(after['delivery_fee']))
@@ -152,7 +154,7 @@ def next_delivery_saving(quote, products, quantities, tiers):
         return None
     product, after, total_saving, average_saving = next((candidate for candidate in candidates if candidate[2] >= MONEY_UNIT), candidates[0])
     return {
-        'product': product, 'quantity': 1, 'additional_spend': money_text(product.price),
+        'product': product, 'quantity': 1, 'additional_spend': money_text(product.selling_price(pricing_at)),
         'saving_kind': 'total' if total_saving > 0 else 'per_parcel',
         'total_delivery_saving': money_text(max(total_saving, 0)),
         'per_parcel_saving': money_text(max(average_saving, 0)),

@@ -6,6 +6,11 @@ from rest_framework import permissions, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from users.permissions import CustomerAccountIsClear
+from django.utils import timezone
+from products.meals import MEAL_CHOICES, product_matches_meal
+from products.inventory import stock_counts, remaining_stock
+from .ordering_window import current_ordering_window
+from datetime import date
 
 from .models import OrderLocation
 from vendors.models import Vendor
@@ -27,6 +32,7 @@ class QuoteOrderInput(serializers.Serializer):
 
 
 class BasketQuoteInput(serializers.Serializer):
+    meal = serializers.ChoiceField(choices=MEAL_CHOICES, default='dinner')
     location = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     lat = serializers.FloatField(min_value=-90, max_value=90, required=False)
     lng = serializers.FloatField(min_value=-180, max_value=180, required=False)
@@ -62,12 +68,16 @@ class BasketDeliveryQuoteView(APIView):
             pk__in=[order['vendor'] for order in data['orders']],
         ).prefetch_related('products')}
         tiers = load_delivery_tiers()
+        meal = data['meal']
+        pricing_at = timezone.now()
+        window = current_ordering_window(pricing_at, meal)
         quotes = []
         for group in data['orders']:
             vendor = vendors.get(group['vendor'])
             if vendor is None:
                 return Response({'detail': 'One of your kitchens is no longer available.', 'code': 'vendor_unavailable'}, status=404)
             products = {product.pk: product for product in vendor.products.all()}
+            counts = stock_counts(list(products.values()), meal, date.fromisoformat(window['service_date']))
             quantities = {}
             for item in group['items']:
                 if item['product'] not in products:
@@ -76,7 +86,7 @@ class BasketDeliveryQuoteView(APIView):
             parcel_count = sum(quantities.values())
             if parcel_count > 10000:
                 return Response({'detail': 'Reduce the number of meals in this order.', 'code': 'too_many_parcels'}, status=400)
-            subtotal = sum((products[pk].price * count for pk, count in quantities.items()), Decimal('0.00'))
+            subtotal = sum((products[pk].selling_price(pricing_at) * count for pk, count in quantities.items()), Decimal('0.00'))
             try:
                 quote = quote_delivery(vendor, location, subtotal, parcel_count, coordinates=coordinates, tiers=tiers)
             except DeliveryPricingError as exc:
@@ -87,13 +97,18 @@ class BasketDeliveryQuoteView(APIView):
             lines = []
             for pk, count in quantities.items():
                 product = products[pk]
-                if not product.is_available or product.stock_quantity < count:
-                    issues.append(f'Update the quantity of {product.name}; only {product.stock_quantity if product.is_available else 0} are available.')
-                lines.append({'product': ProductSerializer(product).data, 'quantity': count,
-                              'line_total': money_text(product.price * count)})
-            suggestion = next_delivery_saving(quote, list(products.values()), quantities, tiers) if not issues else None
+                if not product_matches_meal(product, meal):
+                    issues.append(f'{product.name} is not offered for {meal}.')
+                available = remaining_stock(product, counts)
+                if not product.is_available or available < count:
+                    issues.append(f'Update the quantity of {product.name}; only {available if product.is_available else 0} are available.')
+                context = {'meal': meal, 'stock_counts': counts, 'pricing_at': pricing_at, 'request': request}
+                lines.append({'product': ProductSerializer(product, context=context).data, 'quantity': count,
+                              'line_total': money_text(product.selling_price(pricing_at) * count)})
+            candidates = [product for product in products.values() if product_matches_meal(product, meal)]
+            suggestion = next_delivery_saving(quote, candidates, quantities, tiers, counts=counts, pricing_at=pricing_at) if not issues else None
             if suggestion:
-                suggestion['product'] = ProductSerializer(suggestion['product']).data
+                suggestion['product'] = ProductSerializer(suggestion['product'], context=context).data
             quote.update({
                 'vendor': vendor.pk, 'shop_name': vendor.shop_name, 'is_pickup_only': vendor.is_pickup_only,
                 'is_active': vendor.is_active, 'can_checkout': not issues, 'issues': issues,
@@ -102,6 +117,8 @@ class BasketDeliveryQuoteView(APIView):
             })
             quotes.append(quote)
         return Response({
+            'meal': meal,
+            'service_date': window['service_date'],
             'currency': 'LKR', 'discount_rate': '0.10', 'quotes': quotes,
             'subtotal': money_text(sum((Decimal(quote['subtotal']) for quote in quotes), Decimal('0.00'))),
             'delivery_fee': money_text(sum((Decimal(quote['delivery_fee']) for quote in quotes), Decimal('0.00'))),

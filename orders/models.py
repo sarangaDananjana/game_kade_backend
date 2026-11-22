@@ -11,44 +11,55 @@ from django.utils import timezone
 from core.locations import SpatialLocationMixin
 from .services.delivery_codes import generate_delivery_code
 from .services.identities import generate_location_identity
+from products.meals import MEAL_CHOICES
 
 
 DISTRICT_CHOICES = [('Matara', 'Matara')]
 
 
 class OrderingWindow(models.Model):
-    """One platform-wide daily schedule, expressed in Sri Lankan local time."""
+    """Platform-wide daily schedule for a meal, in Sri Lankan local time."""
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    meal = models.CharField(max_length=10, choices=MEAL_CHOICES, default='dinner', unique=True)
     enabled = models.BooleanField(
         default=True, help_text='Uncheck to temporarily stop accepting new orders.',
     )
     opens_at = models.TimeField(
-        default=time(12), help_text='Daily opening time in Asia/Colombo (Sri Lanka).',
+        default=time(12), null=True, blank=True, help_text='Daily opening time in Asia/Colombo (Sri Lanka).',
     )
     closes_at = models.TimeField(
-        default=time(17),
+        default=time(17), null=True, blank=True,
         help_text='Orders stop at this time. An earlier closing time means the following day.',
     )
+    delivery_starts_at = models.TimeField(default=time(18), null=True, blank=True)
+    delivery_ends_at = models.TimeField(default=time(19), null=True, blank=True)
 
     class Meta:
         verbose_name = 'Ordering window'
-        verbose_name_plural = 'Ordering window'
+        verbose_name_plural = 'Meal ordering windows'
         constraints = [
-            models.CheckConstraint(condition=models.Q(id=1), name='single_ordering_window'),
             models.CheckConstraint(
                 condition=~models.Q(opens_at=models.F('closes_at')),
                 name='ordering_window_distinct_times',
             ),
+            models.CheckConstraint(condition=~models.Q(delivery_starts_at=models.F('delivery_ends_at')), name='meal_delivery_distinct_times'),
+            models.CheckConstraint(condition=models.Q(enabled=False) | (
+                models.Q(opens_at__isnull=False, closes_at__isnull=False,
+                         delivery_starts_at__isnull=False, delivery_ends_at__isnull=False)), name='enabled_meal_has_schedule'),
         ]
 
     def clean(self):
         super().clean()
         if self.opens_at is not None and self.opens_at == self.closes_at:
             raise ValidationError({'closes_at': 'Opening and closing times must be different.'})
+        if self.delivery_starts_at is not None and self.delivery_starts_at == self.delivery_ends_at:
+            raise ValidationError({'delivery_ends_at': 'Delivery start and end times must be different.'})
+        if self.enabled and any(value is None for value in (self.opens_at, self.closes_at, self.delivery_starts_at, self.delivery_ends_at)):
+            raise ValidationError('Configure all four times before enabling this meal.')
 
     def __str__(self):
-        return 'Daily ordering hours (Sri Lanka)'
+        return f'{self.get_meal_display()} window (Sri Lanka)'
 
 
 class DeliveryZone(models.Model):
@@ -130,6 +141,11 @@ class Order(models.Model):
     )
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='orders')
+    meal = models.CharField(max_length=10, choices=MEAL_CHOICES, default='dinner')
+    service_date = models.DateField(null=True, blank=True, editable=False)
+    stock_reserved = models.BooleanField(default=False, editable=False)
+    delivery_window_start = models.DateTimeField(null=True, blank=True, editable=False)
+    delivery_window_end = models.DateTimeField(null=True, blank=True, editable=False)
     vendor = models.ForeignKey('vendors.Vendor', on_delete=models.CASCADE, related_name='orders')
     location = models.ForeignKey(OrderLocation, on_delete=models.SET_NULL, null=True)
     zone = models.ForeignKey(DeliveryZone, on_delete=models.SET_NULL,

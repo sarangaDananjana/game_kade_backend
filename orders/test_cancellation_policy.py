@@ -15,6 +15,7 @@ from .cancellation_policy import (
 from .models import Order, OrderPaymentDue
 from .serializers import OrderSerializer
 from .test_fixtures import OrderFixtures
+from .test_fixtures import ORDER_TIME
 
 
 class CancellationPolicyTests(OrderFixtures):
@@ -32,7 +33,7 @@ class CancellationPolicyTests(OrderFixtures):
         }
 
     def checkout(self, payload=None, path='/api/orders/create/'):
-        with patch('orders.views.ensure_ordering_open'):
+        with patch('orders.ordering_window.timezone.now', return_value=ORDER_TIME):
             return self.client.post(path, self.payload() if payload is None else payload, format='json')
 
     def charge(self, **changes):

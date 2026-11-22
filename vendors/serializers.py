@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from products.serializers import ProductSerializer
 from .models import Vendor
+from products.meals import validate_meal, product_matches_meal
 
 class VendorSerializer(serializers.ModelSerializer):
     products = serializers.SerializerMethodField()
@@ -14,6 +15,10 @@ class VendorSerializer(serializers.ModelSerializer):
 
     def get_products(self, obj):
         products = list(obj.products.all())
+        request = self.context.get('request')
+        if request and request.query_params.get('meal'):
+            meal = validate_meal(request.query_params['meal'])
+            products = [product for product in products if product_matches_meal(product, meal)]
         return ProductSerializer(products, many=True, context=self.context).data
 
     def get_delivery_fee(self, obj):

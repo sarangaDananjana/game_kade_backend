@@ -6,6 +6,8 @@ from .models import Product, Featured
 from .serializers import ProductSerializer, FeaturedSerializer
 from vendors.permissions import CanManageProducts, is_platform_admin
 from users.permissions import CustomerAccountIsClear
+from django.utils import timezone
+from .meals import validate_meal
 
 # Serializer formats the model data into JSON
 
@@ -37,6 +39,13 @@ class ProductViewSet(viewsets.ModelViewSet):
                 raise ValidationError({'vendor': 'Choose a valid kitchen.'})
             queryset = queryset.filter(vendor_id=vendor)
         category = self.request.query_params.get('category', None)
+        meal = self.request.query_params.get('meal')
+        if meal is not None:
+            queryset = queryset.filter(meal__in=[validate_meal(meal), 'all'])
+        if self.request.query_params.get('promotions') in ('true', '1'):
+            now = timezone.now()
+            from django.db.models import F
+            queryset = queryset.filter(promotion__isnull=False, promotion__gte=0, promotion__lt=F('price'))
         if category is not None:
             queryset = queryset.filter(category=category)
         return queryset
@@ -51,4 +60,7 @@ class FeaturedViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         # Only fetch features where is_active is True
-        return Featured.objects.filter(is_active=True)
+        now = timezone.now()
+        return Featured.objects.filter(is_active=True).filter(
+            Q(starts_at__isnull=True) | Q(starts_at__lte=now)).filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=now)).order_by('-priority', '-created_at', '-id')

@@ -12,6 +12,10 @@ from django.utils.functional import cached_property
 from orders.service_area import DeliveryAreaError, check_delivery_area, primary_delivery_zone
 from .cancellation_policy import POLICY_VERSION, POLICY_LANGUAGES, CancellationPolicyError, ensure_account_clear
 from django.utils import timezone
+from products.meals import MEAL_CHOICES, product_matches_meal
+from products.inventory import stock_counts, remaining_stock
+from .ordering_window import ensure_ordering_open
+from datetime import date, datetime
 
 User = get_user_model()
 
@@ -110,6 +114,8 @@ class OrderLocationSerializer(serializers.ModelSerializer):
         return attrs
 
 class OrderSerializer(serializers.ModelSerializer):
+    meal = serializers.ChoiceField(choices=MEAL_CHOICES, default='dinner')
+    expected_service_date = serializers.DateField(required=False, allow_null=True, write_only=True)
     policy_version = serializers.ChoiceField(choices=[POLICY_VERSION], required=False)
     policy_language = serializers.ChoiceField(choices=POLICY_LANGUAGES, required=False)
     items = OrderItemSerializer(many=True)
@@ -123,8 +129,8 @@ class OrderSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Order
-        fields = ['id', 'vendor', 'shop_name', 'location', 'location_name', 'status', 'subtotal', 'total_amount', 'delivery_fee', 'delivery_code', 'delivery_pin', 'qr_payload', 'expected_total_amount', 'created_at', 'items', 'policy_version', 'policy_language', 'policy_accepted_at', 'cancellation_reason', 'cancelled_at']
-        read_only_fields = ['status', 'delivery_code', 'created_at', 'total_amount', 'delivery_fee', 'subtotal', 'policy_accepted_at', 'cancellation_reason', 'cancelled_at']
+        fields = ['id', 'vendor', 'shop_name', 'location', 'location_name', 'status', 'subtotal', 'total_amount', 'delivery_fee', 'delivery_code', 'delivery_pin', 'qr_payload', 'expected_total_amount', 'created_at', 'items', 'policy_version', 'policy_language', 'policy_accepted_at', 'cancellation_reason', 'cancelled_at', 'meal', 'service_date', 'delivery_window_start', 'delivery_window_end', 'expected_service_date']
+        read_only_fields = ['status', 'delivery_code', 'created_at', 'total_amount', 'delivery_fee', 'subtotal', 'policy_accepted_at', 'cancellation_reason', 'cancelled_at', 'service_date', 'delivery_window_start', 'delivery_window_end']
 
     def validate(self, attrs):
         if self.instance is None and (attrs.get('policy_version') != POLICY_VERSION or attrs.get('policy_language') not in POLICY_LANGUAGES):
@@ -150,6 +156,7 @@ class OrderSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         items_data = validated_data.pop('items')
         expected_total = validated_data.pop('expected_total_amount', None)
+        expected_service_date = validated_data.pop('expected_service_date', None)
         user = validated_data.pop('user', self.context['request'].user)
         # Every checkout shares this lock with charge creation and settlement.
         # A concurrent cancellation cannot slip between the check and insert.
@@ -167,13 +174,25 @@ class OrderSerializer(serializers.ModelSerializer):
         products = {product.pk: product for product in Product.objects.select_for_update().filter(pk__in=quantities, vendor=vendor).order_by('pk')}
         if len(products) != len(quantities):
             raise serializers.ValidationError({'items': 'A meal does not belong to its selected kitchen or is no longer available.'})
+        meal = validated_data.get('meal', 'dinner')
+        window = ensure_ordering_open(meal)
+        service_date = date.fromisoformat(window['service_date'])
+        if expected_service_date is not None and expected_service_date != service_date:
+            raise serializers.ValidationError({'detail': 'The meal delivery day changed. Refresh your basket before ordering.', 'code': 'service_date_changed'})
+        counts = stock_counts(list(products.values()), meal, service_date)
+        pricing_at = timezone.now()
+        validated_data.update(service_date=service_date, stock_reserved=True,
+            delivery_window_start=datetime.fromisoformat(window['delivery_window_start']),
+            delivery_window_end=datetime.fromisoformat(window['delivery_window_end']))
         for pk, count in quantities.items():
-            if not products[pk].is_available or count > products[pk].stock_quantity:
+            if not product_matches_meal(products[pk], meal):
+                raise serializers.ValidationError({'items': f'{products[pk].name} is not offered for {meal}.'})
+            if not products[pk].is_available or count > remaining_stock(products[pk], counts):
                 raise serializers.ValidationError({'items': 'Some meals are no longer available in the quantity selected.'})
         items_data = [{'product': products[pk], 'quantity': count} for pk, count in quantities.items()]
 
         # Calculate items subtotal
-        subtotal = sum(item_data['product'].price * item_data['quantity'] for item_data in items_data)
+        subtotal = sum(item_data['product'].selling_price(pricing_at) * item_data['quantity'] for item_data in items_data)
 
         # Calculate Delivery Fee
         order_location = validated_data.get('location')
@@ -222,7 +241,7 @@ class OrderSerializer(serializers.ModelSerializer):
                 order=order,
                 product=product,
                 quantity=item_data['quantity'],
-                price_at_purchase=product.price
+                price_at_purchase=product.selling_price(pricing_at)
             )
 
         return order

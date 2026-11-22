@@ -156,8 +156,11 @@ def _cancel_order(order_id, *, actor, reason, details, expected_status, accept_c
             'user_id': order.user_id, 'amount': order.total_amount, 'reason': reason,
             'details': details, 'recorded_by': actor, 'created_at': now,
         })
+    # Only meals cancelled before preparation can be offered to another customer.
+    if order.status == 'pending':
+        order.stock_reserved = False
     order.status, order.cancellation_reason, order.cancelled_at = 'cancelled', reason, now
-    order.save(update_fields=['status', 'cancellation_reason', 'cancelled_at'])
+    order.save(update_fields=['status', 'cancellation_reason', 'cancelled_at', 'stock_reserved'])
 
     # Remove cancelled meals from delivery runs without penalizing the rider.
     links = SessionOrder.objects.select_for_update().filter(order_id=order.pk, status='queued')
