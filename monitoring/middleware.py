@@ -79,7 +79,6 @@ class ApiMonitoringMiddleware:
             return response
 
         request_id = uuid4()
-        response['X-Request-ID'] = str(request_id)
         client = request.headers.get('X-MealDrop-App')
         if client not in (ApiRequest.Client.MEALDROP, ApiRequest.Client.GAMEKADE):
             client = ApiRequest.Client.OTHER
@@ -94,4 +93,6 @@ class ApiMonitoringMiddleware:
             if self.last_write_warning is None or started - self.last_write_warning >= 60:
                 self.last_write_warning = started
                 logger.warning('API monitoring could not record a request.', exc_info=True)
+        else:
+            response['X-Request-ID'] = str(request_id)
         return response

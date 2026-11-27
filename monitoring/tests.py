@@ -85,4 +85,26 @@ class ApiMonitoringTests(TestCase):
         self.assertEqual(ApiRequest.objects.count(), 1)
         with patch('monitoring.middleware.ApiRequest.objects.create', side_effect=DatabaseError):
             with self.assertLogs('monitoring.middleware', level='WARNING'):
-                self.assertEqual(self.api.get('/api/orders/delivery-zones/').status_code, 200)
+                response = self.api.get('/api/orders/delivery-zones/')
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn('X-Request-ID', response)
+
+    def test_dashboard_lists_endpoints_with_zero_requests_and_explains_empty_filters(self):
+        admin = CustomUser.objects.create_superuser('0771000055')
+        self.client.force_login(admin)
+        dashboard = reverse('api-monitoring')
+        page = self.client.get(dashboard, {'endpoint': 'POST api/orders/locations/'})
+        self.assertContains(page, 'No API requests are stored yet.')
+        self.assertContains(page, 'POST /api/auth/send-otp/')
+        self.assertContains(page, 'POST /shop/locations/')
+        self.assertEqual(page.context['selected']['total'], 0)
+        self.assertIsNone(page.context['selected']['average_ms'])
+
+        probe = self.api.get(reverse('delivery-zones-list'))
+        page = self.client.get(dashboard, {'client': 'mealdrop'})
+        self.assertContains(page, 'No API requests match these filters.')
+        self.assertIsNotNone(page.context['latest_api_request'])
+        page = self.client.get(dashboard, {'endpoint': 'GET api/orders/delivery-zones/'})
+        self.assertEqual(page.context['selected']['total'], 1)
+        self.assertEqual(sum(row['path'] == '/api/orders/delivery-zones/' for row in page.context['endpoints']), 1)
+        self.assertTrue(ApiRequest.objects.filter(request_id=probe['X-Request-ID'], client='other').exists())

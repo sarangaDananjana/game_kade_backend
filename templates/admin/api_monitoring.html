@@ -95,26 +95,31 @@
   <section aria-labelledby="endpoints-heading">
     <h2 id="endpoints-heading">API requests by endpoint</h2>
     <p>Select an endpoint to see its failure reasons and individual requests.</p>
-    {% if endpoints %}
+    {% if not has_traffic %}
+      {% if latest_api_request %}
+        <p>No API requests match these filters. The last request across all clients was recorded on {{ latest_api_request|timezone:'Asia/Colombo'|date:'M j, Y, H:i:s' }} Sri Lanka time. <a href="?period=168#endpoints-heading">Show all clients for the last 7 days</a>.</p>
+      {% else %}
+        <p>No API requests are stored yet. <a href="{% url 'delivery-zones-list' %}" target="_blank" rel="noopener">Open the read-only delivery zones API in a new tab</a>, then reload this report with <strong>All apps and clients</strong> selected.</p>
+      {% endif %}
+    {% endif %}
       <div class="monitor-scroll" tabindex="0" role="region" aria-label="API requests by endpoint">
         <table aria-labelledby="endpoints-heading">
           <thead><tr><th scope="col">Endpoint</th><th scope="col" class="amount">Requests</th><th scope="col" class="amount">4xx</th><th scope="col" class="amount">5xx</th><th scope="col" class="amount">Avg. response</th></tr></thead>
           <tbody>
             {% for row in endpoints %}
               <tr{% if row == selected %} class="selected"{% endif %}>
-                <th scope="row" class="path"><a href="?period={{ period }}&amp;client={{ client }}&amp;endpoint={{ row.method|urlencode }}%20{{ row.route|urlencode }}#failure-heading">{{ row.method }} /{{ row.route }}</a></th>
-                <td class="amount">{{ row.total }}</td><td class="amount">{{ row.client_errors }}</td><td class="amount">{{ row.server_errors }}</td><td class="amount">{{ row.average_ms|floatformat:0 }} ms</td>
+                <th scope="row" class="path"><a href="?period={{ period }}&amp;client={{ client }}&amp;endpoint={{ row.method|urlencode }}%20{{ row.route|urlencode }}#failure-heading">{{ row.method }} {{ row.path }}</a></th>
+                <td class="amount">{{ row.total }}</td><td class="amount">{{ row.client_errors }}</td><td class="amount">{{ row.server_errors }}</td><td class="amount">{% if row.total %}{{ row.average_ms|floatformat:0 }} ms{% else %}&mdash;{% endif %}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
-    {% else %}<p>No API requests recorded for these filters.</p>{% endif %}
   </section>
 
   <section aria-labelledby="failure-heading">
     <h2 id="failure-heading">{% if address_only %}Address failures{% else %}Failures{% endif %}</h2>
-    {% if selected or address_only %}<p>{% if selected %}{{ selected.method }} /{{ selected.route }} · {% endif %}<a href="?period={{ period }}&amp;client={{ client }}#failure-heading">Show all endpoints</a></p>{% endif %}
+    {% if selected or address_only %}<p>{% if selected %}{{ selected.method }} {{ selected.path }} · {% endif %}<a href="?period={{ period }}&amp;client={{ client }}#failure-heading">Show failures for all endpoints</a></p>{% endif %}
     {% if failures %}
       <div class="monitor-scroll" tabindex="0" role="region" aria-label="Most frequent failure reasons">
         <table aria-label="Most frequent failure reasons">

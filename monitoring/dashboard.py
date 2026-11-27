@@ -4,6 +4,7 @@ from django.contrib import admin
 from django.core.exceptions import PermissionDenied
 from django.db.models import Avg, Count, Exists, OuterRef, Q
 from django.shortcuts import render
+from django.urls import resolve
 from django.utils import timezone
 
 from orders.models import Order, OrderLocation
@@ -14,6 +15,26 @@ from .models import ApiRequest
 
 
 PERIODS = {'1': 'Last hour', '24': 'Last 24 hours', '168': 'Last 7 days'}
+KEY_ENDPOINTS = (
+    ('POST', '/api/auth/send-otp/'),
+    ('POST', '/api/auth/verify-otp/'),
+    ('POST', '/api/auth/token/refresh/'),
+    ('GET', '/api/orders/delivery-zones/'),
+    ('POST', '/api/orders/delivery-area/check/'),
+    ('GET', '/api/orders/locations/'),
+    ('POST', '/api/orders/locations/'),
+    ('POST', '/shop/locations/'),
+    ('GET', '/api/vendors/'),
+    ('GET', '/api/products/'),
+    ('GET', '/api/orders/ordering-window/'),
+    ('POST', '/api/orders/delivery-quote/'),
+    ('GET', '/api/orders/'),
+    ('POST', '/api/orders/create/'),
+    ('POST', '/api/orders/'),
+    ('POST', '/shop/orders/create/'),
+    ('GET', '/api/riders/jobs/'),
+    ('GET', '/api/riders/sessions/'),
+)
 ADDRESS_EVENT_ROUTE = 'api/monitoring/address-event/'
 ADDRESS_CHECK = Q(route='api/orders/delivery-area/check/', method='POST')
 ADDRESS_SAVE = (
@@ -39,6 +60,23 @@ def signup_counts(since):
         ordered=Count('pk', filter=verified & Q(has_address=True, has_order=True)),
     )
     return zip(('Account created', 'Name entered', 'OTP verified', 'Address saved', 'Saved an address and ordered'), counts.values())
+
+
+def endpoint_rows(requests):
+    endpoints = {(method, resolve(path).route): path for method, path in KEY_ENDPOINTS}
+    rows = list(requests.values('method', 'route').annotate(
+        total=Count('pk'), client_errors=Count('pk', filter=Q(status__range=(400, 499))),
+        server_errors=Count('pk', filter=Q(status__gte=500)), average_ms=Avg('duration_ms'),
+    ).order_by('-server_errors', '-client_errors', 'route', 'method'))
+    has_traffic = bool(rows)
+    for row in rows:
+        row['path'] = endpoints.pop((row['method'], row['route']), '/' + row['route'])
+    rows.extend(
+        {'method': method, 'route': route, 'path': path, 'total': 0, 'client_errors': 0,
+         'server_errors': 0, 'average_ms': None}
+        for (method, route), path in endpoints.items()
+    )
+    return rows, has_traffic
 
 
 def dashboard(request):
@@ -84,10 +122,11 @@ def dashboard(request):
     ]
     otp = dict(requests.filter(route='api/auth/send-otp/', reason__in=OTP_REASONS)
                .values('reason').annotate(total=Count('pk')).values_list('reason', 'total'))
-    endpoints = list(requests.values('method', 'route').annotate(
-        total=Count('pk'), client_errors=Count('pk', filter=Q(status__range=(400, 499))),
-        server_errors=Count('pk', filter=Q(status__gte=500)), average_ms=Avg('duration_ms'),
-    ).order_by('-server_errors', '-client_errors', 'route', 'method'))
+    endpoints, has_traffic = endpoint_rows(requests)
+    latest_api_request = None
+    if not has_traffic:
+        latest_api_request = (ApiRequest.objects.exclude(route=ADDRESS_EVENT_ROUTE)
+                              .order_by('-created_at').values_list('created_at', flat=True).first())
     failures = requests.filter(status__gte=400)
     address_only = request.GET.get('scope') == 'address'
     if address_only:
@@ -107,5 +146,6 @@ def dashboard(request):
         'address_only': address_only,
         'otp': [(label, otp.get(code, 0)) for code, label in OTP_REASONS.items()],
         'endpoints': endpoints, 'selected': selected, 'reasons': reasons,
+        'has_traffic': has_traffic, 'latest_api_request': latest_api_request,
         'failures': failures.order_by('-created_at', '-pk')[:30],
     })

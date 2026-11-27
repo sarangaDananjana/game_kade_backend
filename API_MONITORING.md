@@ -9,6 +9,12 @@ Open **API monitoring** from Django admin, or go directly to `/admin/monitoring/
 
 Monitoring records contain the route template, method, time, HTTP status, response time, request ID, app and build when supplied, and an allowlisted reason. The monitoring table excludes phone numbers, account IDs, OTPs, tokens, coordinates, addresses, and request and response bodies.
 
+## Check recording
+
+Set the dashboard to **All apps and clients** and **Last hour**. Open `/api/orders/delivery-zones/` in another tab and reload the dashboard. A successful check adds one request to **GET /api/orders/delivery-zones/**. Browsers and apps that have yet to send app headers appear under **Other / untagged**. An empty **Address failures** section means no address failures match the current filters.
+
+The API sends `X-Request-ID` when the monitoring record has been saved. If the test request returns HTTP 200 and the count stays at zero, check the web worker log for `API monitoring could not record a request.` and confirm that the web workers and admin use the same migrated database.
+
 ## Rollout
 
 1. Deploy the backend first. The repository's Docker Compose web service applies migrations at startup. On other deployments, run `python manage.py migrate` and restart the web workers.
