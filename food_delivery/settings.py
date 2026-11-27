@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     'vendors',
     'riders',
     'multivender',  # Historical migrations and compatibility routes only.
+    'monitoring',
 ]
 
 AUTH_USER_MODEL = 'users.CustomUser'
@@ -74,6 +75,7 @@ MIDDLEWARE = [
     'core.middleware.TrustedProxyMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'core.middleware.RequestGuardMiddleware',
+    'monitoring.middleware.ApiMonitoringMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',  # <-- ADDED FOR STATIC FILES
     'django.middleware.common.CommonMiddleware',

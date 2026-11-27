@@ -1,0 +1,139 @@
+{% extends "admin/base_site.html" %}
+{% load tz %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+  .monitor { max-width: 76rem; margin-inline: auto; font-variant-numeric: tabular-nums; }
+  .monitor section { margin-block: 2rem; }
+  .monitor h2 { margin: 0 0 .4rem; font-size: 1.125rem; }
+  .monitor p { max-width: 70ch; margin: .5rem 0 .85rem; }
+  .monitor-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; padding: .85rem; background: var(--darkened-bg); }
+  .monitor-filters div { display: grid; gap: .35rem; }
+  .monitor-filters select, .monitor-filters button { min-height: 2.25rem; }
+  .monitor-filters button { padding-inline: 1rem; }
+  .monitor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
+  .monitor-grid section { margin-bottom: 0; }
+  .monitor-scroll { overflow-x: auto; border-block: 1px solid var(--hairline-color); }
+  .monitor table { width: 100%; }
+  .monitor th, .monitor td { padding: .65rem .75rem; }
+  .monitor thead th { text-transform: none; }
+  .monitor td { vertical-align: middle; }
+  .monitor .amount { text-align: right; white-space: nowrap; }
+  .monitor .path { min-width: 14rem; overflow-wrap: anywhere; }
+  .monitor .timestamp { white-space: nowrap; }
+  .monitor .request-id { min-width: 10rem; overflow-wrap: anywhere; }
+  .monitor .selected { background: var(--selected-bg); }
+  .monitor :focus-visible { outline: 2px solid var(--link-fg); outline-offset: 2px; }
+  @media (max-width: 760px) { .monitor-grid { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; API monitoring</div>
+{% endblock %}
+
+{% block content %}
+<div class="monitor">
+  <form class="monitor-filters" method="get">
+    <div><label for="period">Time range</label>
+      <select id="period" name="period">
+        {% for value, label in periods %}<option value="{{ value }}"{% if period == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div><label for="client">App</label>
+      <select id="client" name="client">
+        <option value="">All apps and clients</option>
+        {% for value, label in clients %}<option value="{{ value }}"{% if client == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="button">Apply filters</button>
+  </form>
+
+  <section aria-labelledby="address-heading">
+    <h2 id="address-heading">Address setup</h2>
+    <p>Counts include retries. Device events require an updated app and a connection.</p>
+    <div class="monitor-grid">
+      <div class="monitor-scroll">
+        <table aria-label="Address steps">
+          <thead><tr><th scope="col">Step</th><th scope="col" class="amount">Count</th></tr></thead>
+          <tbody>{% for label, total in address_steps %}<tr><th scope="row">{{ label }}</th><td class="amount">{{ total }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      <div class="monitor-scroll">
+        <table aria-label="Address failure reasons">
+          <thead><tr><th scope="col">Failure reason</th><th scope="col" class="amount">Count</th></tr></thead>
+          <tbody>{% for label, total in address_issues %}<tr><th scope="row">{{ label }}</th><td class="amount">{{ total }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </div>
+    <p><a href="?period={{ period }}&amp;client={{ client }}&amp;scope=address#failure-heading">View address failures</a></p>
+  </section>
+
+  <div class="monitor-grid">
+    <section aria-labelledby="signup-heading">
+      <h2 id="signup-heading">New customer progress</h2>
+      <p>Customers who signed up in this time range, across all apps. OTP verification is counted from the monitoring rollout onward.</p>
+      <div class="monitor-scroll">
+        <table aria-labelledby="signup-heading">
+          <thead><tr><th scope="col">Stage</th><th scope="col" class="amount">Customers</th></tr></thead>
+          <tbody>{% for stage, total in signups %}<tr><th scope="row">{{ stage }}</th><td class="amount">{{ total }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="otp-heading">
+      <h2 id="otp-heading">OTP send outcomes</h2>
+      <div class="monitor-scroll">
+        <table aria-labelledby="otp-heading">
+          <thead><tr><th scope="col">Outcome</th><th scope="col" class="amount">Requests</th></tr></thead>
+          <tbody>{% for label, total in otp %}<tr><th scope="row">{{ label }}</th><td class="amount">{{ total }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section aria-labelledby="endpoints-heading">
+    <h2 id="endpoints-heading">API requests by endpoint</h2>
+    <p>Select an endpoint to see its failure reasons and individual requests.</p>
+    {% if endpoints %}
+      <div class="monitor-scroll" tabindex="0" role="region" aria-label="API requests by endpoint">
+        <table aria-labelledby="endpoints-heading">
+          <thead><tr><th scope="col">Endpoint</th><th scope="col" class="amount">Requests</th><th scope="col" class="amount">4xx</th><th scope="col" class="amount">5xx</th><th scope="col" class="amount">Avg. response</th></tr></thead>
+          <tbody>
+            {% for row in endpoints %}
+              <tr{% if row == selected %} class="selected"{% endif %}>
+                <th scope="row" class="path"><a href="?period={{ period }}&amp;client={{ client }}&amp;endpoint={{ row.method|urlencode }}%20{{ row.route|urlencode }}#failure-heading">{{ row.method }} /{{ row.route }}</a></th>
+                <td class="amount">{{ row.total }}</td><td class="amount">{{ row.client_errors }}</td><td class="amount">{{ row.server_errors }}</td><td class="amount">{{ row.average_ms|floatformat:0 }} ms</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}<p>No API requests recorded for these filters.</p>{% endif %}
+  </section>
+
+  <section aria-labelledby="failure-heading">
+    <h2 id="failure-heading">{% if address_only %}Address failures{% else %}Failures{% endif %}</h2>
+    {% if selected or address_only %}<p>{% if selected %}{{ selected.method }} /{{ selected.route }} · {% endif %}<a href="?period={{ period }}&amp;client={{ client }}#failure-heading">Show all endpoints</a></p>{% endif %}
+    {% if failures %}
+      <div class="monitor-scroll" tabindex="0" role="region" aria-label="Most frequent failure reasons">
+        <table aria-label="Most frequent failure reasons">
+          <thead><tr><th scope="col">Most frequent reasons</th><th scope="col" class="amount">{% if address_only %}Source{% else %}HTTP status{% endif %}</th><th scope="col" class="amount">Count</th></tr></thead>
+          <tbody>{% for row in reasons %}<tr><th scope="row">{{ row.reason|default:'No error code' }}</th><td class="amount">{% if row.status == 204 %}Device event{% else %}{{ row.status }}{% endif %}</td><td class="amount">{{ row.total }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      <p>Latest 30 failures · Sri Lanka time</p>
+      <div class="monitor-scroll" tabindex="0" role="region" aria-label="Latest failures">
+        <table aria-label="Latest failures">
+          <thead><tr><th scope="col">Time</th><th scope="col">Endpoint</th><th scope="col">App</th><th scope="col">Status and reason</th><th scope="col" class="amount">Response</th><th scope="col">Request ID</th></tr></thead>
+          <tbody>
+            {% for row in failures %}
+              <tr><td class="timestamp">{{ row.created_at|timezone:'Asia/Colombo'|date:'M j, H:i:s' }}</td><th scope="row" class="path">{% if row.status == 204 %}Device event{% else %}{{ row.method }} /{{ row.route }}{% endif %}</th><td>{{ row.get_client_display }}{% if row.app_version %} · v{{ row.app_version }}{% endif %}</td><td>{% if row.status != 204 %}{{ row.status }} {% endif %}{{ row.reason }}</td><td class="amount">{% if row.status != 204 %}{{ row.duration_ms }} ms{% else %}&mdash;{% endif %}</td><td class="request-id"><code>{{ row.request_id }}</code></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}<p>No failures recorded for these filters.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -69,6 +69,14 @@ class DeliveryZone(models.Model):
     is_active = models.BooleanField(default=True)
     is_primary = models.BooleanField(default=False)
 
+    def clean(self):
+        super().clean()
+        polygon = self.polygon
+        if polygon is not None and (polygon.empty or not polygon.valid or polygon.area == 0):
+            raise ValidationError({
+                'polygon': 'Draw a delivery area with a boundary that does not cross itself.'
+            })
+
     def __str__(self):
         return self.name
 

@@ -5,6 +5,7 @@ from .views import (
     OptimizeRouteAPIView, GetOptimizedRouteAPIView, RiderOrdersWithRankAPIView
 )
 from .delivery_quotes import BasketDeliveryQuoteView
+from .delivery_area_views import DeliveryAreaCheckView
 from .ordering_window import OrderingWindowView
 from .payment_views import PaymentSettlementView
 
@@ -13,6 +14,7 @@ urlpatterns = [
     path('ordering-window/', OrderingWindowView.as_view(), name='ordering-window'),
     path('create/', OrderViewSet.as_view({'post': 'create'}), name='order-create'),
     path('delivery-quote/', BasketDeliveryQuoteView.as_view(), name='basket-delivery-quote'),
+    path('delivery-area/check/', DeliveryAreaCheckView.as_view(), name='delivery-area-check'),
     # Route Optimization Endpoints
     path('routes/optimize/', OptimizeRouteAPIView.as_view(), name='optimize-route'),
     path('routes/current/', GetOptimizedRouteAPIView.as_view(), name='get-current-route'),

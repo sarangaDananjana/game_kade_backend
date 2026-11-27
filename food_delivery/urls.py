@@ -21,6 +21,8 @@ from django.conf.urls.static import static
 from users import views
 from vendors.views import multivendor_web_view
 from core.admin_redirects import legacy_model_admin
+from monitoring.dashboard import dashboard as api_monitoring_dashboard
+from monitoring.events import AddressEventView
 from django.urls import re_path
 
 admin.site.site_header = "Meal Drop Administration"
@@ -28,6 +30,7 @@ admin.site.site_title = "Meal Drop Admin"
 admin.site.index_title = "Meal Drop Backend"
 
 urlpatterns = [
+    path('admin/monitoring/', admin.site.admin_view(api_monitoring_dashboard), name='api-monitoring'),
     re_path(r'^admin/multivender/(?P<model>vendor|product|order|orderlocation|deliverydistancetier|deliveryzone)/(?P<remaining_path>.*)$', legacy_model_admin),
     path('admin/', admin.site.urls),
     # Include users app URLs under the /api/auth/ prefix
@@ -39,6 +42,7 @@ urlpatterns = [
     path('api/vendors/', include('vendors.urls')),
     path('api/orders/', include('orders.urls')),
     path('api/riders/', include('riders.urls')),
+    path('api/monitoring/address-event/', AddressEventView.as_view(), name='address-monitoring-event'),
     path('dispatch/', include('orders.dispatch_urls')),
     path('menu/', multivendor_web_view, name='marketplace'),
     path('shop/', include('multivender.urls')),

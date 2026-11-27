@@ -22,15 +22,21 @@ User = get_user_model()
 
 class DeliveryZoneSerializer(serializers.ModelSerializer):
     coordinates = serializers.SerializerMethodField()
+    holes = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryZone
-        fields = ['id', 'name', 'district', 'is_active', 'is_primary', 'coordinates']
+        fields = ['id', 'name', 'district', 'is_active', 'is_primary', 'coordinates', 'holes']
 
     def get_coordinates(self, obj):
         if not obj.polygon or obj.polygon.empty:
             return []
         return [{'lat': point[1], 'lng': point[0]} for point in obj.polygon.coords[0]]
+
+    def get_holes(self, obj):
+        if not obj.polygon or obj.polygon.empty:
+            return []
+        return [[{'lat': lat, 'lng': lng} for lng, lat in ring] for ring in obj.polygon.coords[1:]]
 
 
 class ZoneCoordinateSerializer(serializers.Serializer):
@@ -144,12 +150,12 @@ class OrderSerializer(serializers.ModelSerializer):
 
     def validate_items(self, items):
         if not items or len(items) > 100 or sum(item['quantity'] for item in items) > 10000:
-            raise serializers.ValidationError('Choose between 1 and 10,000 meals in this order.')
+            raise serializers.ValidationError('Choose between 1 and 10,000 meals in this order.', code='order_quantity_invalid')
         return items
 
     def validate_location(self, location):
         if location is not None and not location.is_system_defined and location.user_id != self.context['request'].user.pk:
-            raise serializers.ValidationError('Choose one of your own delivery addresses.')
+            raise serializers.ValidationError('Choose one of your own delivery addresses.', code='location_not_allowed')
         return location
 
     @transaction.atomic
@@ -166,14 +172,14 @@ class OrderSerializer(serializers.ModelSerializer):
 
         vendor = validated_data['vendor']
         if not vendor.is_active:
-            raise serializers.ValidationError({'vendor': 'This kitchen is currently unavailable.'})
+            raise serializers.ValidationError({'vendor': 'This kitchen is currently unavailable.'}, code='vendor_unavailable')
         quantities = {}
         for item in items_data:
             product = item['product']
             quantities[product.pk] = quantities.get(product.pk, 0) + item['quantity']
         products = {product.pk: product for product in Product.objects.select_for_update().filter(pk__in=quantities, vendor=vendor).order_by('pk')}
         if len(products) != len(quantities):
-            raise serializers.ValidationError({'items': 'A meal does not belong to its selected kitchen or is no longer available.'})
+            raise serializers.ValidationError({'items': 'A meal does not belong to its selected kitchen or is no longer available.'}, code='invalid_product')
         meal = validated_data.get('meal', 'dinner')
         window = ensure_ordering_open(meal)
         service_date = date.fromisoformat(window['service_date'])
@@ -186,9 +192,9 @@ class OrderSerializer(serializers.ModelSerializer):
             delivery_window_end=datetime.fromisoformat(window['delivery_window_end']))
         for pk, count in quantities.items():
             if not product_matches_meal(products[pk], meal):
-                raise serializers.ValidationError({'items': f'{products[pk].name} is not offered for {meal}.'})
+                raise serializers.ValidationError({'items': f'{products[pk].name} is not offered for {meal}.'}, code='invalid_product')
             if not products[pk].is_available or count > remaining_stock(products[pk], counts):
-                raise serializers.ValidationError({'items': 'Some meals are no longer available in the quantity selected.'})
+                raise serializers.ValidationError({'items': 'Some meals are no longer available in the quantity selected.'}, code='stock_unavailable')
         items_data = [{'product': products[pk], 'quantity': count} for pk, count in quantities.items()]
 
         # Calculate items subtotal
@@ -205,15 +211,15 @@ class OrderSerializer(serializers.ModelSerializer):
                 validated_data['location'] = order_location
 
         if not order_location and not vendor.is_pickup_only:
-            raise serializers.ValidationError({"location": "A delivery location is required to calculate delivery charge and place an order."})
+            raise serializers.ValidationError({'location': 'A delivery location is required to calculate delivery charge and place an order.'}, code='location_missing')
 
         delivery_fee = 0
         if vendor:
             from orders.services.pricing import calculate_delivery_fee
             try:
                 delivery_fee = calculate_delivery_fee(vendor, order_location, subtotal=subtotal, parcel_count=sum(quantities.values()))
-            except ValueError as e:
-                raise serializers.ValidationError({"location": str(e)})
+            except ValueError as exc:
+                raise serializers.ValidationError({'location': str(exc)}, code=getattr(exc, 'code', 'delivery_unavailable')) from exc
 
         total_amount = subtotal + delivery_fee
         if expected_total is not None and total_amount != expected_total:
@@ -223,7 +229,7 @@ class OrderSerializer(serializers.ModelSerializer):
             try:
                 primary_zone = check_delivery_area(order_location.lat, order_location.lng)
             except DeliveryAreaError as exc:
-                raise serializers.ValidationError({'location': str(exc)}) from exc
+                raise serializers.ValidationError({'location': str(exc)}, code=exc.code) from exc
             validated_data['zone'] = DeliveryZone.objects.filter(
                 is_active=True, is_primary=False, polygon__covers=order_location.location_point,
             ).order_by('pk').first() or primary_zone

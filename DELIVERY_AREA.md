@@ -1,5 +1,7 @@
 # Matara delivery area
 
+The current Android builds request precise location and use a backend coverage check during address setup. See [API monitoring and rollout](API_MONITORING.md).
+
 Customer addresses and delivery orders must lie inside the existing active primary `orders.DeliveryZone` polygon. Its new `district` field is `Matara`, shown in Django admin, the delivery-zone map page, and `/api/orders/delivery-zones/`. Migration `orders.0003_deliveryzone_district` labels existing zones without changing their coordinates, names, active flags, or primary flags.
 
 Coverage uses the actual coordinates before H3 delivery pricing. Points on the polygon boundary qualify. Polygon holes are excluded. An absent, inactive, or invalid primary boundary blocks delivery until it can be checked. Rider subzones do not extend the customer service area. Pickup-only kitchens retain pickup behavior.

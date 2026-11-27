@@ -8,6 +8,7 @@ from .models import DeliveryZone
 
 
 DELIVERY_DISTRICT = 'Matara'
+MAX_LOCATION_ACCURACY_METERS = 30
 OUTSIDE_DELIVERY_MESSAGE = (
     'We deliver only within the marked area in Matara District. '
     'This location is outside it. Choose an entrance inside the marked area to get delivery.'
@@ -26,7 +27,7 @@ def primary_delivery_zone():
     return DeliveryZone.objects.filter(is_active=True, is_primary=True, district=DELIVERY_DISTRICT).order_by('pk').first()
 
 
-def check_delivery_area(lat, lng, *, zone=_UNSET):
+def check_delivery_area(lat, lng, *, zone=_UNSET, accuracy_meters=None):
     try:
         latitude, longitude = float(lat), float(lng)
         if not isfinite(latitude) or not isfinite(longitude) or not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
@@ -38,6 +39,11 @@ def check_delivery_area(lat, lng, *, zone=_UNSET):
     if zone is None or zone.polygon.empty or not zone.polygon.valid:
         raise DeliveryAreaError(AREA_UNAVAILABLE_MESSAGE, 'delivery_area_unavailable')
     # Include the boundary itself; holes in the actual polygon remain excluded.
-    if not zone.polygon.covers(Point(longitude, latitude, srid=4326)):
+    point = Point(longitude, latitude, srid=4326)
+    if not zone.polygon.covers(point):
+        # A WGS84 degree in Matara is at least 110 km. Use that lower bound
+        # for a conservative uncertainty check, only when previewing a fix.
+        if accuracy_meters is not None and zone.polygon.distance(point) * 110_000 <= accuracy_meters:
+            raise DeliveryAreaError('The pin is near the delivery boundary. Try again at your entrance.', 'delivery_location_uncertain')
         raise DeliveryAreaError(OUTSIDE_DELIVERY_MESSAGE, 'out_of_delivery_area')
     return zone

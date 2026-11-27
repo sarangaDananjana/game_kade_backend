@@ -4,6 +4,7 @@ from django.contrib.gis.geos import Polygon
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
+from django.urls import reverse
 from rest_framework.test import APIClient
 
 from orders.models import DeliveryZone
@@ -40,6 +41,65 @@ class DeliveryAreaApiTests(PricingFixtures):
         zone = next(item for item in response.data if item['id'] == self.zone.pk)
         self.assertEqual(zone['district'], 'Matara')
         self.assertEqual(zone['coordinates'][0], {'lat': 5.937, 'lng': 80.580})
+
+    def test_precise_location_preview_uses_boundary_and_distinguishes_uncertainty(self):
+        url = reverse('delivery-area-check')
+        location_count = OrderLocation.objects.count()
+        for lat, accuracy, status, code in (
+            (5.938, 10, 200, None),
+            (5.939, 10, 200, None),
+            (5.93908, 15, 422, 'delivery_location_uncertain'),
+            (5.940, 15, 422, 'out_of_delivery_area'),
+            (5.938, 1500, 400, None),
+        ):
+            with self.subTest(lat=lat, accuracy=accuracy):
+                response = self.client.post(url, {'lat': lat, 'lng': 80.581, 'accuracy_meters': accuracy}, format='json')
+                self.assertEqual(response.status_code, status, response.data)
+                if code:
+                    self.assertEqual(response.data['code'], code)
+        self.assertEqual(OrderLocation.objects.count(), location_count)
+        self.zone.is_active = False
+        self.zone.save(update_fields=['is_active'])
+        response = self.client.post(url, {'lat': 5.938, 'lng': 80.581, 'accuracy_meters': 15}, format='json')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['code'], 'delivery_area_unavailable')
+
+    def test_preview_and_map_agree_on_excluded_areas(self):
+        self.zone.polygon = Polygon(self.zone.polygon.coords[0], (
+            (80.5805, 5.9375), (80.5815, 5.9375), (80.5815, 5.9385),
+            (80.5805, 5.9385), (80.5805, 5.9375),
+        ), srid=4326)
+        self.zone.save(update_fields=['polygon'])
+        response = self.client.get('/api/orders/delivery-zones/')
+        zone = next(item for item in response.data if item['id'] == self.zone.pk)
+        self.assertEqual(zone['holes'][0][0], {'lat': 5.9375, 'lng': 80.5805})
+        response = self.client.post(reverse('delivery-area-check'), {'lat': 5.938, 'lng': 80.581, 'accuracy_meters': 10}, format='json')
+        self.assertEqual(response.data['code'], 'out_of_delivery_area')
+
+    def test_admin_rejects_crossing_boundary_and_accepts_valid_expansion(self):
+        self.owner.is_staff = self.owner.is_superuser = True
+        self.owner.save(update_fields=['is_staff', 'is_superuser'])
+        self.client.force_login(self.owner)
+        url = reverse('admin:orders_deliveryzone_change', args=[self.zone.pk])
+        form_data = {'name': self.zone.name, 'district': 'Matara', 'is_active': 'on', 'is_primary': 'on'}
+        original_polygon = self.zone.polygon.clone()
+        crossing = Polygon(((80.580, 5.937), (80.582, 5.941), (80.582, 5.937),
+                            (80.580, 5.941), (80.580, 5.937)), srid=4326)
+        response = self.client.post(url, {**form_data, 'polygon': crossing.ewkt})
+        self.assertFormError(response.context['adminform'].form, 'polygon',
+                             'Draw a delivery area with a boundary that does not cross itself.')
+        self.zone.refresh_from_db()
+        self.assertEqual(self.zone.polygon, original_polygon)
+
+        expanded = Polygon(((80.580, 5.937), (80.582, 5.937), (80.582, 5.941),
+                            (80.580, 5.941), (80.580, 5.937)), srid=4326)
+        response = self.client.post(url, {**form_data, 'polygon': expanded.ewkt})
+        self.assertEqual(response.status_code, 302)
+        response = self.client.get('/shop/locations/')
+        self.assertEqual(response.status_code, 200)
+        locations = {item['id']: item for item in response.data}
+        self.assertTrue(locations[self.location.pk]['delivery_available'])
+        self.assertTrue(locations[self.outside.pk]['delivery_available'])
 
     def test_inside_address_is_saved_with_district_from_polygon(self):
         response = self.client.post('/api/orders/locations/', self.address_payload(), format='json')

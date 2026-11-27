@@ -14,6 +14,7 @@ DEFAULT_RATE_LIMITS = {
     'ip': ('240/minute', '10000/hour'),
     'api_user': ('120/minute', '5000/hour'),
     'api_write_user': ('30/minute',),
+    'address_event': ('45/minute',),
     'otp_send_ip': ('5/minute', '30/hour'),
     'otp_send_phone': ('1/minute', '5/hour'),
     'otp_send_global': ('30/minute', '300/hour'),

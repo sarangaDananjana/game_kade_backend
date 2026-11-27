@@ -17,12 +17,13 @@ INSTALLED_APPS = [
     'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
     'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
     'django.contrib.gis', 'rest_framework', 'rest_framework_simplejwt.token_blacklist',
-    'users', 'vendors', 'products', 'orders', 'riders', 'multivender',
+    'users', 'vendors', 'products', 'orders', 'riders', 'multivender', 'monitoring',
 ]
 MIDDLEWARE = [
     'core.middleware.TrustedProxyMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'core.middleware.RequestGuardMiddleware',
+    'monitoring.middleware.ApiMonitoringMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -69,6 +70,7 @@ MONGO_URI = None
 MONGO_DATABASE = 'MealDrop'
 MONGO_ROUTE_COLLECTION = 'multivendor_route_states'
 GOOGLE_MAPS_API_KEY = ''
+API_MONITORING_ENABLED = False
 
 # A separately supplied test URL can exercise PostGIS. DATABASE_URL is ignored.
 if os.environ.get('MEALDROP_TEST_DATABASE_URL'):

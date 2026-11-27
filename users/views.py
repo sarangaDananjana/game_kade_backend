@@ -42,7 +42,7 @@ class SendOTPView(APIView):
                 'message': 'User created. Please provide your name to receive OTP.'
             }, status=status.HTTP_201_CREATED)
         if user and not user.is_active:
-            return Response({'error': 'Unable to send a login code.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'Unable to send a login code.', 'code': 'otp_account_unavailable'}, status=status.HTTP_400_BAD_REQUEST)
         if user and not user.name and not name:
             return Response({
                 'is_new_user': True,
@@ -60,7 +60,7 @@ class SendOTPView(APIView):
         with transaction.atomic():
             user = CustomUser.objects.select_for_update().get(pk=user.pk)
             if not user.is_active:
-                return Response({'error': 'Unable to send a login code.'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'Unable to send a login code.', 'code': 'otp_account_unavailable'}, status=status.HTTP_400_BAD_REQUEST)
             if name and not user.name:
                 user.name = name
                 user.save(update_fields=['name'])
@@ -98,7 +98,7 @@ class SendOTPView(APIView):
             }, status=status.HTTP_202_ACCEPTED if delivery_pending else status.HTTP_200_OK)
         else:
             OTP.objects.filter(pk=otp.pk).update(is_used=True)
-            return Response({'error': 'Failed to send OTP via SMS.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response({'error': 'Failed to send OTP via SMS.', 'code': 'sms_failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class VerifyOTPView(APIView):
@@ -138,6 +138,9 @@ class VerifyOTPView(APIView):
                 return Response(invalid_otp, status=status.HTTP_400_BAD_REQUEST)
             latest_otp.is_used = True
             latest_otp.save(update_fields=['is_used'])
+            if user.first_otp_login_at is None:
+                user.first_otp_login_at = timezone.now()
+                user.save(update_fields=['first_otp_login_at'])
             refresh = RefreshToken.for_user(user)
 
         from orders.cancellation_policy import account_status
