@@ -20,6 +20,12 @@ class LoginPhoneTests(SimpleTestCase):
 
 
 class SmsTransportTests(SimpleTestCase):
+    @patch.dict('os.environ', {'TEXT_LK_API_KEY': 'isolated-test-key'})
+    @patch('users.utils.requests.post')
+    def test_placeholder_number_is_rejected_before_contacting_provider(self, post):
+        self.assertFalse(send_otp_sms('+94 77 123 4567', '123456'))
+        post.assert_not_called()
+
     @patch('users.utils.requests.post')
     def test_test_numbers_never_reach_the_sms_provider(self, post):
         for number in ['0721992125', '0774610536', '94721992125', '+94774610536']:
@@ -124,10 +130,37 @@ class LoginOtpTests(TestCase):
 
     @patch('users.views.send_otp_sms')
     def test_invalid_phone_does_not_create_an_account_or_send_sms(self, sms):
-        response=self.client.post('/api/auth/send-otp/',{'phone_number':'1234'},format='json')
-        self.assertEqual(response.status_code,400)
-        self.assertEqual(CustomUser.objects.count(),2)
+        for phone in ['1234', '01111111111', '0777777777', '0771234567', '+94 77 123 4567',
+                      '0094-71-765-4321', '771212121']:
+            for extra in [{}, {'name': 'Customer'}]:
+                with self.subTest(phone=phone, extra=extra):
+                    response = self.client.post('/api/auth/send-otp/', {'phone_number': phone, **extra}, format='json')
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn('phone_number', response.data)
+        self.assertEqual(CustomUser.objects.count(), 2)
+        self.assertFalse(OTP.objects.exists())
         sms.assert_not_called()
+
+    @patch('users.views.send_otp_sms', return_value=True)
+    def test_partial_digit_patterns_can_still_receive_sms(self, sms):
+        for phone in ['0771234568', '0777777737']:
+            response = self.client.post('/api/auth/send-otp/', {'phone_number': phone, 'name': 'Customer'}, format='json')
+            self.assertEqual(response.status_code, 200)
+            otp = OTP.objects.get(user__phone_number=phone)
+            sms.assert_called_with(phone, otp.otp_code)
+
+    @override_settings(OTP_SMS_BYPASS_NUMBERS={'0771234567'})
+    @patch('users.utils.requests.post')
+    def test_configured_admin_only_placeholder_can_still_log_in_without_sms(self, post):
+        phone = '+94 77 123 4567'
+        sent = self.client.post('/api/auth/send-otp/', {'phone_number': phone, 'name': 'Test'}, format='json')
+        self.assertEqual(sent.status_code, 200)
+        self.assertEqual(sent.data['delivery_method'], 'admin')
+        otp = OTP.objects.get(user__phone_number='0771234567')
+        verified = self.client.post('/api/auth/verify-otp/', {'phone_number': phone, 'otp_code': otp.otp_code}, format='json')
+        self.assertEqual(verified.status_code, 200)
+        self.assertIn('access', verified.data)
+        post.assert_not_called()
 
     @patch('users.views.send_otp_sms', return_value=False)
     def test_regular_numbers_still_attempt_sms_and_report_failure(self, sms):
@@ -194,6 +227,25 @@ class LoginOtpTests(TestCase):
         self.assertEqual(model_admin.code_status(next(row for row in rows if row.pk == older.pk)), 'Replaced')
         self.assertEqual(model_admin.code_status(rows[0]), 'Used / replaced')
         self.assertContains(response, 'Expires at')
+
+    def test_admin_filters_users_by_successful_otp_login(self):
+        admin = CustomUser.objects.create_superuser('0771000099')
+        OTP.objects.create(user=self.customer, otp_code='123456')
+        OTP.objects.create(user=self.rider, otp_code='234567', is_used=True)
+        self.client.force_login(admin)
+        url = '/admin/users/customuser/'
+        page = self.client.get(url, {'otp_login': 'verified'})
+        self.assertContains(page, 'No recorded login')
+        self.assertFalse(page.context['cl'].result_list.exists())
+
+        verified = self.client.post('/api/auth/verify-otp/', {
+            'phone_number': self.customer.phone_number, 'otp_code': '123456',
+        }, format='json')
+        self.assertEqual(verified.status_code, 200)
+        page = self.client.get(url, {'otp_login': 'verified'})
+        self.assertQuerySetEqual(page.context['cl'].result_list, [self.customer])
+        page = self.client.get(url, {'otp_login': 'unrecorded'})
+        self.assertQuerySetEqual(page.context['cl'].result_list, [self.rider, admin], ordered=False)
 
 
 class OtpExpiryTests(SimpleTestCase):

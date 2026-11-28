@@ -43,7 +43,11 @@ Bookmarks for the former `/admin/multivender/` model pages redirect to their own
 
 ## OTP login
 
-`0774610536` and `0721992125` always receive admin-only login codes and never call Text.lk. Their exclusions remain enabled when an older deployment has an empty bypass setting. `OTP_SMS_BYPASS_NUMBERS` in `.env.prod` can add other admin-only numbers; local, `+94`, and `0094` formats are normalized. Other numbers use SMS.
+In Django admin, open **Users → Custom users** and select **OTP login → Verified** to see each user's first recorded successful OTP login. **No recorded login** includes accounts whose only successful logins predate tracking.
+
+The send endpoint accepts Sri Lankan mobile numbers. Before creating an account or sending a paid SMS, it checks the seven digits after the mobile prefix. It rejects a single repeated digit, two alternating digits, or a consecutive ascending or descending sequence across all seven positions. Local and international formats receive the same check.
+
+`0774610536` and `0721992125` always receive admin-only login codes and never call Text.lk. Their exclusions remain enabled when an older deployment has an empty bypass setting. `OTP_SMS_BYPASS_NUMBERS` in `.env.prod` can add other admin-only numbers, including test numbers that match a placeholder pattern.
 
 After requesting a code, open **Users → OTPs** in Django admin and use the newest **Active** six-digit code for that number. The admin shows its expiry in Sri Lanka time. Codes expire after five minutes; requesting another replaces every previous code. Account roles are preserved.
 

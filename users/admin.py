@@ -7,16 +7,29 @@ from django.utils import timezone
 from .models import CustomUser, OTP, AppVersion, LegacyAppVersion
 
 
+class OTPLoginFilter(admin.SimpleListFilter):
+    title = 'OTP login'
+    parameter_name = 'otp_login'
+
+    def lookups(self, request, model_admin):
+        return [('verified', 'Verified'), ('unrecorded', 'No recorded login')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'verified':
+            return queryset.filter(first_otp_login_at__isnull=False)
+        if self.value() == 'unrecorded':
+            return queryset.filter(first_otp_login_at__isnull=True)
+        return queryset
+
+
 @admin.register(CustomUser)
 class CustomUserAdmin(admin.ModelAdmin):
-    # Added 'role' to list_display so you can see it at a glance
     list_display = ('phone_number', 'name', 'role',
-                    'ordering_blocked', 'outstanding_balance', 'is_active', 'is_staff', 'date_joined')
-    # Added 'role' to list_filter so you can easily view only "riders"
-    list_filter = ('role', 'is_active', 'is_staff', 'date_joined')
+                    'first_otp_login_at', 'ordering_blocked', 'outstanding_balance', 'is_active', 'is_staff', 'date_joined')
+    list_filter = (OTPLoginFilter, 'role', 'is_active', 'is_staff', 'date_joined')
     search_fields = ('phone_number', 'name')
     ordering = ('-date_joined',)
-    readonly_fields = ('ordering_blocked', 'outstanding_balance')
+    readonly_fields = ('first_otp_login_at', 'ordering_blocked', 'outstanding_balance')
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(payment_balance=Coalesce(

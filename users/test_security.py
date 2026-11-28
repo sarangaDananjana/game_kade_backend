@@ -110,13 +110,13 @@ class AuthenticationGuardTests(TestCase):
         self.assertEqual(self.verify(otp.otp_code).status_code, 400)
 
     @patch('users.views.send_otp_sms', return_value=True)
-    def test_fixed_test_account_receives_a_real_code_in_production_mode(self, sms):
-        sent = self.client.post('/api/auth/send-otp/', {'phone_number': '0700000000', 'name': 'Customer'}, format='json')
-        self.assertEqual(sent.status_code, 200)
-        self.assertEqual(sent.data['delivery_method'], 'sms')
-        sms.assert_called_once()
+    def test_former_fixed_test_account_cannot_trigger_sms_or_use_the_old_code(self, sms):
+        user = CustomUser.objects.create_user('0700000000', name='Customer')
+        sent = self.client.post('/api/auth/send-otp/', {'phone_number': user.phone_number}, format='json')
+        self.assertEqual(sent.status_code, 400)
         self.assertEqual(self.verify('00000', phone='0700000000').status_code, 400)
-        self.assertEqual(len(OTP.objects.get(user__phone_number='0700000000').otp_code), 6)
+        self.assertFalse(OTP.objects.filter(user=user).exists())
+        sms.assert_not_called()
 
     @patch('users.views.send_otp_sms')
     def test_disabled_account_cannot_send_or_verify_a_code(self, sms):

@@ -3,7 +3,7 @@ import secrets
 import os
 import logging
 from django.conf import settings
-from .phone_numbers import normalize_mobile_number
+from .phone_numbers import is_placeholder_mobile_number, normalize_mobile_number
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,8 @@ def send_otp_sms(phone, otp_code):
         return False
     if should_bypass_otp_sms(phone):
         return True
+    if is_placeholder_mobile_number(phone):
+        return False
     message = f"Your Meal Drop OTP code is: {otp_code}. It will expire in 5 minutes."
     api_key = os.environ.get("TEXT_LK_API_KEY")
     if not api_key:
