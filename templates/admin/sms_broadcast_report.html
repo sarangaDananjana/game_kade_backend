@@ -1,0 +1,44 @@
+{% extends "admin/sms_broadcast_base.html" %}
+{% block content %}
+<div class="broadcast">
+    <section>
+        <h2>{{ campaign.get_audience_display }}</h2>
+        <p class="message-text">{{ campaign.message }}</p>
+        {% if campaign.queued_at %}
+        <p>Queued {{ campaign.queued_at|date:"d M Y, H:i" }} · {% if counts.remaining %}Sending in the background. <a href="">Refresh report</a>{% else %}Processing complete.{% endif %}</p>
+        {% endif %}
+        <dl class="totals">
+            <div><dt>Selected users</dt><dd>{{ counts.total }}</dd></div>
+            {% if campaign.queued_at %}
+            <div><dt>Sent</dt><dd>{{ counts.sent }}</dd></div>
+            <div><dt>Pending</dt><dd>{{ counts.remaining }}</dd></div>
+            <div><dt>Failed</dt><dd>{{ counts.failed }}</dd></div>
+            <div><dt>Unconfirmed</dt><dd>{{ counts.unknown }}</dd></div>
+            {% else %}<div><dt>Ready to send</dt><dd>{{ counts.pending }}</dd></div>{% endif %}
+            <div><dt>Blocked</dt><dd>{{ counts.blocked }}</dd></div>
+        </dl>
+        {% if campaign.queued_at %}
+        <p>Sent counts submissions accepted by Text.lk. Handset delivery can take place later. An unconfirmed submission may have reached the provider.</p>
+        {% elif counts.pending %}
+        {% if can_send %}<form method="post" class="actions">
+            {% csrf_token %}<button type="submit" class="button">Send to {{ counts.pending }} number{{ counts.pending|pluralize }}</button>
+            <a href="{% url 'admin-sms-broadcasts' %}">Back to broadcasts</a>
+        </form>{% endif %}
+        {% else %}<p>No eligible mobile numbers in this audience.</p>{% endif %}
+    </section>
+    <section>
+        <h2>Recipients</h2>
+        <form method="get" class="actions"><label for="recipient-status">Status</label>
+            <select name="status" id="recipient-status"><option value="">All statuses</option>
+                {% for value,label in statuses %}<option value="{{ value }}"{% if selected == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select><button class="button" type="submit">Filter</button>
+        </form>
+        {% if rows %}<div class="table-wrap"><table>
+            <thead><tr><th>Mobile ending</th><th>Status</th><th>Reason</th><th>Provider reference</th></tr></thead>
+            <tbody>{% for row in rows %}<tr><td>{{ row.masked_phone }}</td><td>{{ row.get_status_display }}</td>
+                <td>{{ row.reason|default:"—" }}</td><td>{{ row.provider_reference|default:"—" }}</td></tr>{% endfor %}</tbody>
+        </table></div>{% else %}<p>No recipients match this selection.</p>{% endif %}
+        {% include "admin/sms_broadcast_pages.html" with page=rows %}
+    </section>
+</div>
+{% endblock %}

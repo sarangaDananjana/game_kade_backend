@@ -52,6 +52,19 @@ services:
       - ./staticfiles:/app/staticfiles
     mem_limit: 1g
     cpus: 2.0
+  sms_broadcasts:
+    build: .
+    env_file:
+      - .env.prod
+    environment: *backend-environment
+    networks:
+      - backend
+    command: python manage.py run_sms_broadcasts
+    restart: always
+    depends_on:
+      web:
+        condition: service_healthy
+
   rider_dispatcher:
     build: .
     env_file:

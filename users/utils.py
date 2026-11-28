@@ -31,6 +31,16 @@ def generate_otp_code():
     return str(secrets.randbelow(900000) + 100000)
 
 
+def post_textlk_sms(phone, message, api_key):
+    return requests.post(
+        "https://app.text.lk/api/v3/sms/send",
+        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+        json={"recipient": '94' + phone[1:], "sender_id": "One Mind", "type": "plain", "message": message},
+        timeout=5,
+        allow_redirects=False,
+    )
+
+
 def send_otp_sms(phone, otp_code):
     """Sends OTP using the provided text.lk API"""
     try:
@@ -48,22 +58,7 @@ def send_otp_sms(phone, otp_code):
         return False
 
     try:
-        response = requests.post(
-            "https://app.text.lk/api/v3/sms/send",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json"
-            },
-            json={
-                "recipient": '94' + phone[1:],
-                "sender_id": "One Mind",
-                "type": "plain",
-                "message": message
-            },
-            timeout=5,
-            allow_redirects=False,
-        )
+        response = post_textlk_sms(phone, message, api_key)
         if not 200 <= response.status_code < 300:
             logger.warning('SMS provider returned HTTP %s.', response.status_code)
             return False

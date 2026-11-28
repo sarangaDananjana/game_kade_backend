@@ -19,6 +19,7 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from users import views
+from users.broadcast_admin import broadcasts, broadcast_report
 from vendors.views import multivendor_web_view
 from core.admin_redirects import legacy_model_admin
 from monitoring.dashboard import dashboard as api_monitoring_dashboard
@@ -30,6 +31,8 @@ admin.site.site_title = "Meal Drop Admin"
 admin.site.index_title = "Meal Drop Backend"
 
 urlpatterns = [
+    path('admin/sms-broadcasts/', admin.site.admin_view(broadcasts), name='admin-sms-broadcasts'),
+    path('admin/sms-broadcasts/<int:pk>/', admin.site.admin_view(broadcast_report), name='admin-sms-broadcast-report'),
     path('admin/monitoring/', admin.site.admin_view(api_monitoring_dashboard), name='api-monitoring'),
     re_path(r'^admin/multivender/(?P<model>vendor|product|order|orderlocation|deliverydistancetier|deliveryzone)/(?P<remaining_path>.*)$', legacy_model_admin),
     path('admin/', admin.site.urls),

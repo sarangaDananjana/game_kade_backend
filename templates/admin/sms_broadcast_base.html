@@ -1,0 +1,27 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    .broadcast { max-width: 960px; }
+    .broadcast section + section { margin-top: 32px; }
+    .broadcast h2 { margin: 0 0 12px; }
+    .broadcast .field { margin: 0 0 16px; }
+    .broadcast .field label { display: block; margin-bottom: 6px; font-weight: 600; }
+    .broadcast textarea { box-sizing: border-box; width: 100%; max-width: 70ch; font: inherit; }
+    .broadcast button.button { padding: 8px 14px; min-height: 36px; cursor: pointer; }
+    .broadcast .message-text { max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .broadcast .table-wrap { overflow-x: auto; }
+    .broadcast table { width: 100%; font-variant-numeric: tabular-nums; }
+    .broadcast th, .broadcast td { vertical-align: top; }
+    .broadcast .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .broadcast .actions + .table-wrap { margin-top: 12px; }
+    .broadcast .totals { display: flex; flex-wrap: wrap; margin: 16px 0; border-block: 1px solid var(--hairline-color); }
+    .broadcast .totals div { padding: 12px 24px 12px 0; }
+    .broadcast .totals dt { color: var(--body-quiet-color); }
+    .broadcast .totals dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+{% if campaign %}<a href="{% url 'admin-sms-broadcasts' %}">SMS broadcasts</a> &rsaquo; {{ title }}{% else %}SMS broadcasts{% endif %}</div>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "admin/sms_broadcast_base.html" %}
+{% block content %}
+<div class="broadcast">
+    {% if can_send %}
+    <section>
+        <h2>New announcement</h2>
+        <form method="post">
+            {% csrf_token %}
+            <div class="field">{{ form.audience.label_tag }}{{ form.audience.errors }}{{ form.audience }}</div>
+            <div class="field">{{ form.message.label_tag }}{{ form.message.errors }}{{ form.message }}</div>
+            <button type="submit" class="button">Preview recipients</button>
+        </form>
+    </section>
+    {% endif %}
+    <section>
+        <h2>Broadcast history</h2>
+        {% if history %}
+        <div class="table-wrap"><table>
+            <thead><tr><th>Announcement</th><th>Created</th><th>Status</th><th>Sent</th><th>Blocked</th></tr></thead>
+            <tbody>{% for item in history %}<tr>
+                <td><a href="{% url 'admin-sms-broadcast-report' item.pk %}">{{ item.message|truncatechars:75 }}</a></td>
+                <td>{{ item.created_at|date:"d M Y, H:i" }}</td>
+                <td>{% if not item.queued_at %}Draft{% elif item.remaining %}In progress{% else %}Complete{% endif %}</td>
+                <td>{{ item.sent_count }}</td><td>{{ item.blocked_count }}</td>
+            </tr>{% endfor %}</tbody>
+        </table></div>
+        {% include "admin/sms_broadcast_pages.html" with page=history %}
+        {% else %}<p>Saved previews and sent announcements will appear here.</p>{% endif %}
+    </section>
+</div>
+{% endblock %}

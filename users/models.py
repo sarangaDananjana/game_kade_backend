@@ -82,6 +82,47 @@ class OTP(models.Model):
                 self.failed_attempts < getattr(settings, 'OTP_MAX_FAILED_ATTEMPTS', 5))
 
 
+class SMSBroadcast(models.Model):
+    class Audience(models.TextChoices):
+        ALL = 'all', 'All registered users'
+        VERIFIED = 'verified', 'Users with a recorded OTP login'
+
+    message = models.TextField()
+    audience = models.CharField(max_length=12, choices=Audience, default=Audience.ALL)
+    created_by = models.ForeignKey(CustomUser, null=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    queued_at = models.DateTimeField(null=True)
+
+    class Meta:
+        verbose_name = 'SMS broadcast'
+
+
+class SMSRecipient(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        SENDING = 'sending', 'Submitting'
+        SENT = 'sent', 'Sent'
+        BLOCKED = 'blocked', 'Blocked'
+        FAILED = 'failed', 'Failed'
+        UNKNOWN = 'unknown', 'Unconfirmed'
+
+    broadcast = models.ForeignKey(SMSBroadcast, on_delete=models.CASCADE, related_name='recipients')
+    user = models.ForeignKey(CustomUser, null=True, on_delete=models.SET_NULL, related_name='+')
+    phone_ending = models.CharField(max_length=4)
+    phone_digest = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=12, choices=Status, default=Status.PENDING)
+    reason = models.CharField(max_length=160, blank=True)
+    provider_reference = models.CharField(max_length=100, blank=True)
+    attempted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', 'broadcast'])]
+
+    @property
+    def masked_phone(self):
+        return '•••• ' + self.phone_ending
+
+
 class AppVersion(models.Model):
     version_code = models.IntegerField(
         help_text="The internal version code (e.g., 10, 11)")

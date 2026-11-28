@@ -55,6 +55,14 @@ The send API includes `delivery_method`, `otp_length`, `expires_at` (an offset-a
 
 Rebuild/recreate the backend containers to apply the code and environment changes. The website and updated Meal Drop Android client display API errors and admin-code instructions.
 
+## SMS broadcasts
+
+Open **Admin → Operations → SMS broadcasts** (`/admin/sms-broadcasts/`). Write an announcement and preview **All registered users**, or select **Users with a recorded OTP login**. The preview saves the audience and shows exclusions for inactive accounts, invalid or placeholder numbers, and duplicate mobile numbers. Select **Send to … numbers** to queue the message. Closing the page does not interrupt sending.
+
+Open an announcement in **Broadcast history** to see per-recipient outcomes. **Sent** counts submissions accepted by Text.lk. **Blocked** includes local exclusions and explicit blocks returned by the provider. **Failed** covers rejected submissions, and **Unconfirmed** covers ambiguous responses or interrupted sends. The worker avoids automatically resubmitting these messages. Reports reflect submission outcomes and show the provider reference when available.
+
+Deploy with `docker compose up -d --build web sms_broadcasts`. The web service applies the migration and the worker uses the existing `TEXT_LK_API_KEY`. On other deployments run `python manage.py migrate` and supervise `python manage.py run_sms_broadcasts` alongside the web service. Superusers have access by default. Staff can be granted **Can add SMS broadcast** to send or **Can view SMS broadcast** for read-only reports.
+
 ## Upgrade from the old shop backend
 
 Follow [MULTIVENDOR_MIGRATION.md](MULTIVENDOR_MIGRATION.md). The upgrade deliberately deletes the old single-shop products, orders, and order items, as requested for this development system. It preserves current multi-vendor records, shared users, delivery polygons, pricing settings, and saved addresses.
