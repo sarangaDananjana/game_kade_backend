@@ -10,7 +10,7 @@ from django.utils.html import format_html, format_html_join
 from .models import JobOffer, RiderCancellation, RiderInfo, RiderPenalty, Session, SessionOrder, RiderTopUp, RiderWalletEntry
 from .services import dispatch_due
 from .services import RiderActionError
-from .admin_services import update_session_from_admin
+from .admin_services import reverse_acceptance, update_session_from_admin
 from .profile import profile_completion
 
 
@@ -214,7 +214,21 @@ class JobOfferAdmin(admin.ModelAdmin):
     change_list_template = 'admin/riders/joboffer/change_list.html'
     list_display = ['id', 'session', 'rider', 'status', 'acceptance_window', 'expires_at']
     list_filter = ['status']
-    readonly_fields = ['session', 'rider', 'rider_reference', 'status', 'acceptance_window', 'offered_at', 'expires_at', 'responded_at', 'response_reason']
+    readonly_fields = ['session', 'rider', 'rider_reference', 'status', 'acceptance_window', 'offered_at', 'expires_at',
+                       'responded_at', 'response_reason', 'reversed_by', 'reversed_at']
+    actions = ['undo_acceptance']
+
+    @admin.action(permissions=['change'], description='Undo rider acceptance before pickup')
+    def undo_acceptance(self, request, queryset):
+        for offer in queryset:
+            try:
+                if reverse_acceptance(offer.session_id, offer.pk, actor=request.user):
+                    self.message_user(request, f'Session {offer.session_id} returned to the planner.', messages.SUCCESS)
+                else:
+                    self.message_user(request, f'Offer {offer.pk} was already reversed.', messages.INFO)
+            except (RiderActionError, ValidationError, IntegrityError) as error:
+                self.message_user(request, f'Offer {offer.pk}: {save_error_message(error)}', messages.ERROR)
+
     def has_add_permission(self, request):
         return False
 

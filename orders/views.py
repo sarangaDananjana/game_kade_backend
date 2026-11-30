@@ -6,6 +6,7 @@ from django.views.generic import TemplateView
 from django.conf import settings
 from django.db import transaction
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from .models import OrderLocation, Order, OrderItem, DeliveryZone
 from .service_area import DeliveryAreaError, check_delivery_area
 from .services.delivery_codes import delivery_code_matches
@@ -152,7 +153,7 @@ class RiderOrderViewSet(viewsets.ModelViewSet):
             order = cancel_order(order.pk, actor=request.user, reason=reason, details=details)
             return Response(self.get_serializer(order).data)
 
-        order = self.order_model.objects.select_for_update().get(pk=order.pk, rider=request.user)
+        order = get_object_or_404(self.order_model.objects.select_for_update(), pk=order.pk, rider=request.user)
 
         valid_rider_statuses = ['out_for_delivery', 'delivered']
 

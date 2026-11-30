@@ -24,11 +24,13 @@ class RiderTopUp(models.Model):
 
 class RiderWalletEntry(models.Model):
     rider = models.ForeignKey('riders.RiderInfo', on_delete=models.PROTECT, related_name='wallet_entries')
-    kind = models.CharField(max_length=12, choices=[('topup', 'Top up'), ('job_fee', 'Job acceptance fee')])
+    kind = models.CharField(max_length=12, choices=[('topup', 'Top up'), ('job_fee', 'Job acceptance fee'),
+                                                     ('fee_refund', 'Job acceptance fee refund')])
     amount = models.DecimalField(max_digits=12, decimal_places=2, help_text='Signed LKR change to the balance.')
     balance_after = models.DecimalField(max_digits=12, decimal_places=2)
     topup = models.OneToOneField(RiderTopUp, on_delete=models.PROTECT, null=True, blank=True)
     offer = models.OneToOneField('riders.JobOffer', on_delete=models.PROTECT, null=True, blank=True)
+    reversal_of = models.OneToOneField('self', on_delete=models.PROTECT, null=True, blank=True, related_name='refund')
     session_reference = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -36,8 +38,11 @@ class RiderWalletEntry(models.Model):
         ordering = ['-created_at', '-pk']
         constraints = [
             models.CheckConstraint(condition=models.Q(balance_after__gte=0), name='riders_wallet_balance_positive'),
-            models.CheckConstraint(condition=(models.Q(kind='topup', amount__gt=0, topup__isnull=False, offer__isnull=True)
-                | models.Q(kind='job_fee', amount__lte=0, topup__isnull=True, offer__isnull=False)), name='riders_wallet_entry_source'),
+            models.CheckConstraint(condition=(
+                models.Q(kind='topup', amount__gt=0, topup__isnull=False, offer__isnull=True, reversal_of__isnull=True)
+                | models.Q(kind='job_fee', amount__lte=0, topup__isnull=True, offer__isnull=False, reversal_of__isnull=True)
+                | models.Q(kind='fee_refund', amount__gte=0, topup__isnull=True, offer__isnull=True, reversal_of__isnull=False)
+            ), name='riders_wallet_entry_source'),
         ]
 
 

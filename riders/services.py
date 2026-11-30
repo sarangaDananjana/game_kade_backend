@@ -210,11 +210,14 @@ def accept_offer(rider, offer_id, expected_fee=None):
     if expected_fee is not None and expected_fee != acceptance_fee(session):
         raise RiderActionError('The job amount changed. Refresh Jobs and check the new fee before accepting.', 'offer_changed')
     charge_acceptance(profile, session, offer)
+    queued_ids = session.session_orders.filter(status='queued').values_list('order_reference', flat=True)
+    orders = Order.objects.select_for_update().filter(pk__in=queued_ids).exclude(status__in=['delivered', 'cancelled'])
+    order_riders = dict(orders.order_by('pk').values_list('pk', 'rider_id'))
+    offer.assignment_before_acceptance = {'rider_reference': session.rider_reference, 'order_riders': order_riders}
     offer.status, offer.responded_at = JobOffer.Status.ACCEPTED, now
-    offer.save(update_fields=['status', 'responded_at'])
+    offer.save(update_fields=['status', 'responded_at', 'assignment_before_acceptance'])
     session.assigned_rider, session.status, session.dispatch_enabled = rider, Session.Status.ACCEPTED, False
-    ids = list(session.session_orders.filter(status='queued').values_list('order_reference', flat=True))
-    Order.objects.filter(pk__in=ids).exclude(status__in=['delivered', 'cancelled']).update(rider=rider)
+    Order.objects.filter(pk__in=order_riders).update(rider=rider)
     session.save()
     JobOffer.objects.filter(rider=rider, status='pending').exclude(pk=offer.pk).update(status='withdrawn', responded_at=now)
     return session

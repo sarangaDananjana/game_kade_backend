@@ -5,6 +5,7 @@ from .models import RiderInfo, RiderTopUp, RiderWalletEntry
 from .services import RiderActionError
 
 ACCEPTANCE_PERCENT = Decimal('20')
+MAX_BALANCE = Decimal('9999999999.99')
 
 
 def acceptance_fee(session):
@@ -22,6 +23,20 @@ def charge_acceptance(profile, session, offer):
         offer=offer, session_reference=session.pk)
 
 
+def refund_acceptance(offer):
+    """Caller holds the session and accepted offer locks inside one transaction."""
+    charge = RiderWalletEntry.objects.filter(offer=offer, kind='job_fee').first()
+    if charge is None:  # Offers accepted before the prepaid wallet had no fee.
+        return
+    profile = RiderInfo.objects.select_for_update().get(pk=charge.rider_id)
+    balance = profile.topup_balance - charge.amount
+    if balance > MAX_BALANCE:
+        raise RiderActionError('The refund would exceed the wallet balance limit.', 'balance_limit')
+    RiderInfo.objects.filter(pk=profile.pk).update(topup_balance=balance, updated_at=timezone.now())
+    RiderWalletEntry.objects.create(rider=profile, kind='fee_refund', amount=-charge.amount,
+        balance_after=balance, reversal_of=charge, session_reference=offer.session_id)
+
+
 @transaction.atomic
 def review_topup(pk, staff, approve, note=''):
     # All funding operations lock the profile before the payment request.
@@ -32,7 +47,7 @@ def review_topup(pk, staff, approve, note=''):
         return topup
     if approve:
         balance = profile.topup_balance + topup.amount
-        if balance > Decimal('9999999999.99'):
+        if balance > MAX_BALANCE:
             raise RiderActionError('The resulting balance exceeds the wallet limit.', 'balance_limit', 400)
         profile.topup_balance = balance
         profile.save(update_fields=['topup_balance', 'updated_at'])

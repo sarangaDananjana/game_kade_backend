@@ -26,7 +26,7 @@ the rider opens driving directions in their app.
 
 ## Offers and rider acceptance
 
-Job Offers in Django admin are intentionally read-only. An offer is generated
+Job offer fields in Django admin are read-only. An offer is generated
 from a planned session using the rider's configured 5–600 second acceptance
 window. Manually inserting an offer would bypass the checks for an active,
 complete rider profile, an available rider, reserved orders, and the deadline.
@@ -41,6 +41,15 @@ For an unassigned planned session from today, **Sessions → Send a fresh job of
 can issue another offer after the previous one expired or declined. It preserves
 the old offer and its deadline. A pending live offer is not overwritten, and a
 rider can have only one pending offer and one accepted or running session.
+
+Before pickup, open the accepted session in the planner's **Sessions** tab and
+select **Undo rider acceptance**. Django admin also has this action under
+**Riders → Job offers**. The session returns to **Planned** with its orders
+still grouped. The rider receives a wallet credit for the exact fee charged.
+The original offer records who reversed it and when. Staff can then use
+**Send a fresh job offer** to choose the next rider. Automatic dispatch stays off.
+For offers accepted before this feature was installed, the backend clears the
+accepting rider's assignments and refunds any recorded acceptance fee.
 
 ## When an order cannot be selected
 
@@ -89,6 +98,6 @@ docker compose --env-file .env.prod up -d --build
 ```
 
 The web container collects static files and runs migrations during startup.
-This feature adds no database migration. Keep the rider dispatcher running for
-automatic offers and deadline processing. Leaflet is bundled locally; base map
+Keep the rider dispatcher running for automatic offers and deadline processing.
+Leaflet is bundled locally; base map
 tiles come from OpenStreetMap.

@@ -377,6 +377,9 @@
             else if (session.status === 'planned') row.append(textNode('p', 'Ready for a rider offer.', 'offer-status'));
             const actions = textNode('div', '', 'session-row-actions');
             actions.append(button('View stops on map', 'text-button', () => viewSession(session.id)));
+            if (session.reverse_acceptance_url) {
+                actions.append(button('Undo rider acceptance', 'text-button', () => reverseAcceptance(session)));
+            }
             const link = textNode('a', 'Open in admin');
             link.href = session.admin_url;
             actions.append(link);
@@ -437,6 +440,26 @@
             submit.disabled = false;
             submit.textContent = 'Offer job';
             lockPlanningControls(false);
+        }
+    }
+
+    async function reverseAcceptance(session) {
+        if (state.saving) return;
+        state.saving = true;
+        lockPlanningControls(true);
+        try {
+            const data = await request(session.reverse_acceptance_url, {
+                method: 'POST', headers: {'X-CSRFToken': csrfToken()},
+            });
+            showMessage(data.reversed
+                ? `Acceptance undone for session #${session.id}. The session is planned again.`
+                : `This acceptance for session #${session.id} was already undone.`, false, true);
+        } catch (error) {
+            showMessage(error.message, true, true);
+        } finally {
+            state.saving = false;
+            lockPlanningControls(false);
+            await loadData();
         }
     }
 

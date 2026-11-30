@@ -224,6 +224,10 @@ class Session(models.Model):
                 previous = type(self).objects.using(using).select_for_update().get(pk=self.pk)
                 if previous.started_at and previous.assigned_rider_id != self.assigned_rider_id:
                     raise ValidationError({'assigned_rider': 'A started session keeps its original rider.'})
+                if (previous.status == self.Status.ACCEPTED
+                        and (self.status == self.Status.PLANNED or previous.assigned_rider_id != self.assigned_rider_id)
+                        and previous.job_offers.filter(status='accepted', rider_id=previous.assigned_rider_id).exists()):
+                    raise ValidationError('Undo the rider acceptance in the session planner before changing this assignment.')
                 if previous.rider_reference != self.rider_reference:
                     raise ValidationError({'rider_reference': 'The rider reference is set by the assigned rider.'})
                 if previous.finance_status == self.FinanceStatus.CONFIRMED:
@@ -325,6 +329,7 @@ class JobOffer(models.Model):
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
         ACCEPTED = 'accepted', 'Accepted'
+        REVERSED = 'reversed', 'Acceptance reversed'
         DECLINED = 'declined', 'Declined'
         EXPIRED = 'expired', 'Expired'
         WITHDRAWN = 'withdrawn', 'Withdrawn'
@@ -338,6 +343,16 @@ class JobOffer(models.Model):
     expires_at = models.DateTimeField()
     responded_at = models.DateTimeField(null=True, blank=True)
     response_reason = models.CharField(max_length=255, blank=True)
+    assignment_before_acceptance = models.JSONField(null=True, editable=False)
+    reversed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                    editable=False, related_name='+')
+    reversed_at = models.DateTimeField(null=True, editable=False)
+
+    def can_reverse_acceptance(self, session):
+        return (self.status == self.Status.ACCEPTED and self.session_id == session.pk
+                and self.rider_id is not None and self.rider_id == session.assigned_rider_id
+                and session.status == Session.Status.ACCEPTED and not session.started_at
+                and not session.pickup_confirmed_at and not session.finished_at)
 
     class Meta:
         ordering = ['-offered_at', '-pk']

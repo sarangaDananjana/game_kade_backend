@@ -17,6 +17,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework import serializers
 
+from riders.admin_services import reverse_acceptance
 from riders.models import JobOffer, RiderInfo, Session, SessionOrder
 from riders.profile import profile_completion
 from riders.routes import distance_km
@@ -138,6 +139,8 @@ def _session_data(session, now):
             'rider_revenue': format(session.rider_revenue, '.2f'),
             'service_charge': format(session.service_charge, '.2f'),
             'finance_status': session.finance_status, 'dispatch_enabled': session.dispatch_enabled,
+            'reverse_acceptance_url': reverse('dispatch-reverse-acceptance', args=[session.pk, latest.pk])
+            if latest and latest.can_reverse_acceptance(session) else None,
             'offer': offer, 'can_offer': session.status == 'planned' and session.assigned_rider_id is None
             and queued > 0 and bool(session.vendor and session.vendor.is_active)
             and session.date == rider_local_date() and not (pending and pending.expires_at > now),
@@ -281,3 +284,18 @@ def offer_session_api(request, session_id):
     except IntegrityError:
         return _error('This session or rider already has an offer. Refresh and try again.', 409, 'reservation_changed')
     return JsonResponse({'success': True, 'session': _session_data(_session_queryset().get(pk=session.pk), timezone.now())}, status=201)
+
+
+@require_POST
+def reverse_acceptance_api(request, session_id, offer_id):
+    if not is_platform_admin(request.user):
+        return _error('Admin credentials required.', 403, 'permission_denied')
+    try:
+        changed = reverse_acceptance(session_id, offer_id, actor=request.user)
+    except RiderActionError as exc:
+        return _error(str(exc), exc.status, exc.code)
+    except ValidationError as exc:
+        return _error('; '.join(exc.messages))
+    except IntegrityError:
+        return _error('An assignment or wallet entry changed. Refresh the session and try again.', 409, 'reversal_conflict')
+    return JsonResponse({'reversed': changed})
