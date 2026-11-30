@@ -35,6 +35,8 @@ def refund_acceptance(offer):
     RiderInfo.objects.filter(pk=profile.pk).update(topup_balance=balance, updated_at=timezone.now())
     RiderWalletEntry.objects.create(rider=profile, kind='fee_refund', amount=-charge.amount,
         balance_after=balance, reversal_of=charge, session_reference=offer.session_id)
+    charge.refunded_offer_reference = offer.pk
+    charge.save(update_fields=['refunded_offer_reference'])
 
 
 @transaction.atomic

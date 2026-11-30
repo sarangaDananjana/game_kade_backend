@@ -1,17 +1,54 @@
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import Client
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import Client, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from orders.cancellation_policy import cancel_order
 from orders.models import Order
 from orders.test_fixtures import OrderFixtures
 from .admin_services import reverse_acceptance, update_session_from_admin
 from .models import JobOffer, RiderCancellation, RiderInfo, RiderTopUp, RiderWalletEntry, Session, SessionOrder
-from .services import RiderActionError, accept_offer, create_session, dispatch_due, start_session
+from .services import RiderActionError, accept_offer, create_session, dispatch_due, offer_session, start_session
 from .wallet import review_topup
+
+
+class RefundedOfferMigrationTests(TransactionTestCase):
+    def test_preexisting_refunds_release_only_their_original_offers(self):
+        rider = get_user_model().objects.create_user('0771000003', role='rider')
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        previous = [('riders', '0007_reverse_rider_acceptance')]
+        executor.migrate(previous)
+        old = executor.loader.project_state(previous).apps
+        wallet = old.get_model('riders', 'RiderWalletEntry').objects
+        session = old.get_model('riders', 'Session').objects.create(assigned_rider_id=rider.pk, status='accepted')
+        offers = old.get_model('riders', 'JobOffer').objects
+
+        def charge_for(status):
+            offer = offers.create(session=session, rider_id=rider.pk, rider_reference=rider.pk, status=status,
+                                  acceptance_window=60, expires_at=timezone.now() + timedelta(minutes=1))
+            return wallet.create(kind='job_fee', offer=offer, rider_id=rider.rider_info.pk, amount=-5,
+                                 balance_after=0, session_reference=session.pk)
+
+        refunded = charge_for('reversed')
+        refund = wallet.create(kind='fee_refund', reversal_of=refunded, amount=5, balance_after=5,
+                               rider_id=rider.rider_info.pk, session_reference=session.pk)
+        active = charge_for('accepted')
+        MigrationExecutor(connection).migrate(latest)
+        JobOffer.objects.filter(pk=refunded.offer_id).delete()
+        debit = RiderWalletEntry.objects.get(pk=refunded.pk)
+        self.assertEqual(debit.refunded_offer_reference, refunded.offer_id)
+        self.assertIsNone(debit.offer_id)
+        self.assertEqual(debit.refund.pk, refund.pk)
+        self.assertIsNone(RiderWalletEntry.objects.get(pk=active.pk).refunded_offer_reference)
 
 
 class AcceptanceReversalTests(OrderFixtures):
@@ -33,6 +70,45 @@ class AcceptanceReversalTests(OrderFixtures):
     def credit(self, rider, amount):
         payment = RiderTopUp.objects.create(rider=rider.rider_info, amount=Decimal(amount))
         review_topup(payment.pk, self.owner, True)
+
+    def test_admin_can_delete_a_reversed_offer_and_preserve_the_wallet(self):
+        accept_offer(self.rider, self.offer.pk)
+        reverse_acceptance(self.session.pk, self.offer.pk, actor=self.owner)
+        charge = RiderWalletEntry.objects.get(offer=self.offer)
+        entries = RiderWalletEntry.objects.order_by('pk').values_list(
+            'pk', 'kind', 'amount', 'balance_after', 'session_reference', 'reversal_of_id', 'created_at')
+        before = list(entries)
+        delete_url = reverse('admin:riders_joboffer_delete', args=[self.offer.pk])
+        preview = self.client.get(delete_url)
+        self.assertEqual(preview.context['protected'], [])
+        self.assertEqual(self.client.post(delete_url, {'post': 'yes'}, **self.csrf).status_code, 302)
+        self.assertFalse(JobOffer.objects.filter(pk=self.offer.pk).exists())
+        charge.refresh_from_db()
+        self.assertIsNone(charge.offer_id)
+        self.assertEqual(charge.refunded_offer_reference, self.offer.pk)
+        self.assertEqual(list(entries.all()), before)
+        self.assertEqual(RiderInfo.objects.get(user=self.rider).topup_balance, Decimal('50'))
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, 'planned')
+        self.assertEqual(self.session.session_orders.filter(status='queued').count(), 2)
+
+    def test_bulk_delete_removes_the_reversed_offer_and_protects_a_new_charge(self):
+        accept_offer(self.rider, self.offer.pk)
+        reverse_acceptance(self.session.pk, self.offer.pk, actor=self.owner)
+        _, fresh = offer_session(self.session.pk, rider_id=self.rider.pk)
+        accept_offer(self.rider, fresh.pk)
+        url = reverse('admin:riders_joboffer_changelist')
+        action = {'action': 'delete_selected', 'post': 'yes', '_selected_action': [self.offer.pk, fresh.pk]}
+        refused = self.client.post(url, action, **self.csrf)
+        self.assertTrue(refused.context['protected'])
+        self.assertEqual(self.session.job_offers.count(), 2)
+        action['_selected_action'] = [self.offer.pk]
+        self.assertEqual(self.client.post(url, action, **self.csrf).status_code, 302)
+        self.assertEqual(self.session.job_offers.get().pk, fresh.pk)
+        self.assertEqual(RiderWalletEntry.objects.get(offer=fresh).amount, Decimal('-20'))
+        self.assertEqual(RiderInfo.objects.get(user=self.rider).topup_balance, Decimal('30'))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            RiderWalletEntry.objects.filter(offer=fresh).update(offer=None)
 
     def test_planner_refunds_original_debit_and_can_offer_the_whole_session_again(self):
         accept_offer(self.rider, self.offer.pk)

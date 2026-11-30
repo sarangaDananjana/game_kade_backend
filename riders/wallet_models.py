@@ -6,6 +6,14 @@ from django.core.validators import MinValueValidator
 from django.db import models
 
 
+def retain_refunded_fee(collector, field, entries, using):
+    """Detach refunded fees on offer deletion. Live charges still protect their offer."""
+    outstanding = entries.filter(refunded_offer_reference__isnull=True)
+    if outstanding:
+        models.PROTECT(collector, field, outstanding, using)
+    models.SET_NULL(collector, field, entries, using)
+
+
 class RiderTopUp(models.Model):
     rider = models.ForeignKey('riders.RiderInfo', on_delete=models.PROTECT, related_name='topups')
     request_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
@@ -29,7 +37,9 @@ class RiderWalletEntry(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2, help_text='Signed LKR change to the balance.')
     balance_after = models.DecimalField(max_digits=12, decimal_places=2)
     topup = models.OneToOneField(RiderTopUp, on_delete=models.PROTECT, null=True, blank=True)
-    offer = models.OneToOneField('riders.JobOffer', on_delete=models.PROTECT, null=True, blank=True)
+    offer = models.OneToOneField('riders.JobOffer', on_delete=retain_refunded_fee, null=True, blank=True)
+    refunded_offer_reference = models.PositiveBigIntegerField(null=True, editable=False, unique=True,
+        help_text='Original offer ID retained on the fee entry after a refund.')
     reversal_of = models.OneToOneField('self', on_delete=models.PROTECT, null=True, blank=True, related_name='refund')
     session_reference = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -39,9 +49,15 @@ class RiderWalletEntry(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(balance_after__gte=0), name='riders_wallet_balance_positive'),
             models.CheckConstraint(condition=(
-                models.Q(kind='topup', amount__gt=0, topup__isnull=False, offer__isnull=True, reversal_of__isnull=True)
-                | models.Q(kind='job_fee', amount__lte=0, topup__isnull=True, offer__isnull=False, reversal_of__isnull=True)
-                | models.Q(kind='fee_refund', amount__gte=0, topup__isnull=True, offer__isnull=True, reversal_of__isnull=False)
+                models.Q(kind='topup', amount__gt=0, topup__isnull=False, offer__isnull=True,
+                         reversal_of__isnull=True, refunded_offer_reference__isnull=True)
+                | (models.Q(kind='job_fee', amount__lte=0, topup__isnull=True, reversal_of__isnull=True) & (
+                    models.Q(offer__isnull=False, refunded_offer_reference__isnull=True)
+                    | models.Q(offer__isnull=False, refunded_offer_reference=models.F('offer_id'))
+                    | models.Q(offer__isnull=True, refunded_offer_reference__isnull=False)
+                ))
+                | models.Q(kind='fee_refund', amount__gte=0, topup__isnull=True, offer__isnull=True,
+                           reversal_of__isnull=False, refunded_offer_reference__isnull=True)
             ), name='riders_wallet_entry_source'),
         ]
 

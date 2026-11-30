@@ -51,6 +51,9 @@ The original offer records who reversed it and when. Staff can then use
 For offers accepted before this feature was installed, the backend clears the
 accepting rider's assignments and refunds any recorded acceptance fee.
 
+To remove a reversed offer, open it in **Django admin → Riders → Job offers**
+and select **Delete**. The wallet keeps the original offer ID, charge and refund.
+
 ## When an order cannot be selected
 
 The map explains reserved orders, completed or cancelled orders, existing rider
